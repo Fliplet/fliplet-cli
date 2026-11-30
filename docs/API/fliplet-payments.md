@@ -185,7 +185,6 @@ Fliplet.Payments.Products.get().then(function (products) {
       // of available options you can use:
       // https://stripe.com/docs/api/checkout/sessions/create
       mode: 'payment',
-      payment_method_types: ['card'],
       customer: customer.id,
 
       // Specify the list of items
@@ -214,6 +213,41 @@ Fliplet.Payments.Products.get().then(function (products) {
   });
 });
 ```
+
+Leave out `payment_method_types`: Stripe then offers the payment methods enabled in your Stripe Dashboard.
+
+### Charging a price your app works out
+
+When the app calculates the total itself (a registration with member rates, a booking priced by date, a cart with add-ons), pass each item's price with `price_data` instead of a Stripe Price ID. No products data source or Stripe products are needed.
+
+```js
+// order: a row the app saved before checkout, with the line items it priced
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: order.lineItems.map(function (item) {
+    return {
+      quantity: item.quantity,
+      price_data: {
+        currency: 'usd',
+        unit_amount: item.unitAmountCents, // smallest currency unit: 30500 = $305.00
+        product_data: { name: item.name }
+      }
+    };
+  }),
+  // Lets Fliplet mark this row paid from Stripe's webhook.
+  // See "Recording a payment when the buyer's browser does not come back"
+  client_reference_id: order.id.toString(),
+  // The row's secret order reference, proving this buyer owns the row.
+  // See "Proving the buyer owns the row"
+  flPurchaseToken: order.reference
+}).then(function (session) {
+  // Checkout completed: show the confirmation from the order the page already holds
+}, function (err) {
+  // See "Telling a failed payment from an unfinished one"
+});
+```
+
+The buyer's browser sends these amounts, so treat them as the buyer's request, not proof of payment. Record the payment with `paymentFulfilment` below, and set `minimumAmountTotal` to your cheapest legitimate order.
 
 ---
 
@@ -441,6 +475,18 @@ mean different things:
   a payment. A verdict.
 - `app.payments.error.paymentPending` — we stopped watching before Stripe committed
   either way. The absence of a verdict; the payment may still succeed.
+
+The promise rejects with the translated message, not the key, so compare against `T()`:
+
+```js
+.catch(function (err) {
+  if (err === T('app.payments.error.paymentIncomplete')) {
+    // No payment was taken: let the buyer try again
+  } else {
+    // Still being confirmed: tell the buyer not to pay again
+  }
+});
+```
 
 Treat them differently. Telling a buyer their card was not charged while the charge is
 still in flight is how a second charge happens. On `paymentPending`, tell the buyer the
