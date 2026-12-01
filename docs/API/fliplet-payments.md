@@ -384,7 +384,7 @@ A paid checkout without `client_reference_id` is not recorded, and Fliplet logs 
 
 - It belongs to the project you edit in Studio, not its published copy or another project.
 - `statusColumn` and every column you name exist. If the data source has no column list, a misspelled `statusColumn` is not caught: the value is written under the misspelled name and the real column stays unchanged.
-- Buyers may create rows but never write the status or Stripe columns. Exclude them from the insert rule, and from any update rule buyers have, so nobody can mark an order paid. Fliplet's webhook writes those columns itself.
+- Buyers may create rows but never mark them paid. Save each order with the status `Unpaid`, and make the insert rule `require` that value. `exclude` alone doesn't protect the status: bulk `append()` keeps excluded columns, while `require` checks every record. Exclude the status and Stripe columns from any update rule buyers have. Fliplet's webhook writes the paid value and the Stripe columns itself.
 
 Security rules for an orders data source where guests buy and nobody reads orders back in the project:
 
@@ -393,14 +393,15 @@ Security rules for an orders data source where guests buy and nobody reads order
   {
     "type": ["insert"],
     "allow": "all",
-    "exclude": ["Payment Status", "Stripe Session ID", "Stripe Payment Intent ID", "Stripe Customer ID"]
+    "require": [{ "Payment Status": { "equals": "Unpaid" } }],
+    "exclude": ["Stripe Session ID", "Stripe Payment Intent ID", "Stripe Customer ID"]
   }
 ]
 ```
 
 With these rules, `connection.insert()` resolves with the new row's `id` but not its data, because buyers can't read orders. Keep the values you need, such as the order reference, in your own variables.
 
-Treat a blank status as unpaid.
+An order is paid only when its status is your `paidValue`.
 
 ### Proving the buyer owns the row
 
@@ -537,19 +538,20 @@ The same code runs in test and live mode, because your keys never appear in it. 
 
    Expected result: the columns appear in the data source.
 
-2. Set its security rules so guests can create orders but can't set the payment columns:
+2. Set its security rules so guests can create unpaid orders but can't mark them paid:
 
    ```json
    [
      {
        "type": ["insert"],
        "allow": "all",
-       "exclude": ["Payment Status", "Stripe Session ID"]
+       "require": [{ "Payment Status": { "equals": "Unpaid" } }],
+       "exclude": ["Stripe Session ID"]
      }
    ]
    ```
 
-   Expected result: a `connection.insert()` that includes `Payment Status` saves the row without it.
+   Expected result: an insert with `Payment Status` set to anything but `Unpaid`, including through `append()`, is refused.
 
 3. Save the setting against the project you edit in Studio, then republish:
 
@@ -597,7 +599,8 @@ The same code runs in test and live mode, because your keys never appear in it. 
          'Attendee Name': document.querySelector('#name').value,
          'Email': email,
          'Ticket': ticket,
-         'Total Cents': priceFor(ticket)
+         'Total Cents': priceFor(ticket),
+         'Payment Status': 'Unpaid' // the insert rule requires it
        });
      }).then(function (row) {
        // Buyers can't read orders, so the reply has the row's id but not its data.
@@ -607,7 +610,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
    });
    ```
 
-   Expected result: a row appears in `Orders` with a blank `Payment Status`.
+   Expected result: a row appears in `Orders` with `Payment Status` set to `Unpaid`.
 
 6. Start checkout from the Pay button, with nothing slow before it:
 
@@ -650,7 +653,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
 
 **Common pitfalls:**
 
-- The row stays blank: read the `app.billing.notRecorded` entry's `reason` in the audit log.
+- The row stays `Unpaid`: read the `app.billing.notRecorded` entry's `reason` in the audit log.
 - Checkout returns a `403`: `flPurchaseToken` is missing or doesn't match the row's `Order Reference`.
 - No `app.billing` entry at all: the webhook endpoint is missing the checkout events, or its deliveries are rejected (look for an `app.billing.notRecorded` entry about the signing secret).
 
