@@ -1,354 +1,425 @@
 ---
 title: Fliplet.Payments
-description: "Accept Stripe payments and checkout in Fliplet apps via Fliplet.Payments, with a products data source and webhook-driven order tracking."
+description: "Take Stripe payments in Fliplet projects: orders your project prices, catalogs and subscriptions, through Stripe Checkout, recorded by webhook."
 type: api-reference
 tags: [js-api, payments]
 v3_relevant: true
 deprecated: false
 category: commerce
-capabilities: [payments, stripe, checkout, subscription, recurring billing, billing, refund, webhook, price id, customer portal, payment intent, ecommerce, order, product, cart, donation, payment fulfilment, client_reference_id, checkout.session.completed, purchase token]
+capabilities: [payments, stripe, checkout, one-off payment, subscription, membership, ticket sales, order, cart, donation, invoice, payment recording]
+notes: "Price any amount with price_data, no Stripe products needed. Never put a Stripe secret key in project code, project settings, a data source or an App Action."
 ---
 
 # `Fliplet.Payments`
 
-<section class="sides no-margin">
-  <div>
-    <p>Accept Stripe payments and checkout in Fliplet apps via <code>Fliplet.Payments</code>, with a products data source and webhook-driven order tracking.</p>
-    <p>Before you start, make sure you have signed up for a <a href="https://stripe.com/" target="_blank">Stripe account</a> on their website as it will be required in the very first steps of the integration.</p>
-  </div>
-  <div>
-    <div class="img" style="background-image:url('/assets/img/pay.svg')"></div>
-  </div>
-</section>
-
----
+`Fliplet.Payments` takes Stripe payments in your project. Fliplet creates the Stripe Checkout Session on its servers with your project's own Stripe keys, opens Stripe's hosted checkout page and can record each payment on a data source row from Stripe's webhook, so your project's code never holds a Stripe secret key.
 
 Dependency name: `fliplet-payments`
 
-## Data models and key concepts
+- [What you can build](#what-you-can-build)
+- [How it works](#how-it-works)
+- [Before you start](#before-you-start)
+- [Quick start: a one-off checkout](#quick-start-a-one-off-checkout)
+- [Handling the result](#handling-the-result)
+- [Recording payments on a data source row](#recording-payments-on-a-data-source-row)
+- [Test mode and going live](#test-mode-and-going-live)
+- [Worked examples](#worked-examples)
+- [API reference](#api-reference)
+- [Troubleshooting](#troubleshooting)
 
-Adding payments to your apps has the following four requirements:
+## What you can build
 
-1. An app is configured to use payments, including adding the required **settings and secrets** which are securely stored in our backend.
-2. You have created a Stripe account and configured the Fliplet webhook URL on their dashboard.
-3. A **Data Source** is created with a specific structure to manage the list of products you want the app users to be able to buy.
-4. **Custom code** is added in your app screen to let users buy the products and complete the **checkout process** using our simple JS APIs.
+Every scenario below uses the same call, `Fliplet.Payments.Checkout.create()`. Fliplet passes your options to Stripe's [Checkout Session create](https://docs.stripe.com/api/checkout/sessions/create) API, so anything Stripe's hosted checkout supports works here. Call it from a click handler, as in the [quick start](#quick-start-a-one-off-checkout).
 
-Optionally, an app can also configure **payment fulfilment** so Fliplet records a
-completed payment onto one of your data source rows from the Stripe webhook, rather
-than relying on the buyer's browser returning to your app. See
-[Recording a payment when the buyer's browser does not come back](#recording-a-payment-when-the-buyers-browser-does-not-come-back).
+### One-off order your project prices
 
----
-
-## Configuration
-
-To start setting up payments for your app, add `fliplet-payments` to your app or screen dependencies.
-
-### 1. Configure the payment settings
-
-An app must first configure its payment settings before users are able to buy products. Configuring the app is done by making a JS API or RESTful API request including the following information:
-
-- `provider`: `string` - the payment provider; we currently only support `stripe` as value
-- `providerPublicKey`: `string` - the [publisheable key from Stripe](https://dashboard.stripe.com/apikeys)
-- `providerPrivateKey`: `string` - the [secret key from Stripe](https://dashboard.stripe.com/apikeys)
-- `productsDataSourceId`: `number` - the ID of the Data Source listing the products your users can buy
-
-<p class="quote"><strong>Note:</strong> the following request must be made only once and from an authenticated Studio user. <strong>You can however call it at any time to update the configuration</strong>.</p>
+Bookings, registrations, carts with add-ons. **Recorded on a row:** yes. Fliplet checks the currency and a minimum amount, not each order's exact total.
 
 ```js
-// Run this once while logged in as a Studio user
-// to set up or update the configuration.
-Fliplet.Payments.Configuration.update({
-  provider: 'stripe',
-
-  // Get these from https://dashboard.stripe.com/apikeys
-  providerPublicKey: 'pk_live_abcdef123456',  // Publisheable key
-  providerPrivateKey: 'sk_live_abcdef123456', // Secret key
-
-  productsDataSourceId: 123  // ID of the products data source
-}).then(function (result) {
-  // Configuration has been set successfully.
-  // Your app is almost ready to start checkout sessions.
-
-  console.log('Webhook URL to configure in Stripe', result.webhookUrl);
-  // result.webhookUrl must be configured on your payment provider,
-  // see the next section of the docs here below.
-  // Here's an example of what the URL looks like:
-  // https://api.fliplet.com/v1/billing/webhook/apps/8a85a2edc3f3a774ac06f
-
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: [{
+    quantity: 2,
+    price_data: {
+      currency: 'usd',
+      unit_amount: 30500, // smallest currency unit: 30500 = $305.00
+      product_data: { name: 'Full conference ticket' }
+    }
+  }]
 });
 ```
 
----
+### Product catalog
 
-### 2. Configure webhooks in the payment provider
+Products priced in Stripe, listed in a products data source. **Recorded on a row:** yes. Price IDs are different in test and live mode.
 
-Before you start accepting payments, webhooks must be set up in your payment provider to notify Fliplet about charges made from buying products and subscriptions.
+```js
+// product is a row from Fliplet.Payments.Products.get()
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: [{ price: product['Price ID'], quantity: 1 }]
+});
+```
 
-The previous JS API (`Fliplet.Payments.Configuration.update`) returns a `webhookUrl` in its promise callback which you should note down and add into Stripe:
+### Subscription or membership
 
-1. Go to the [Developers > Webhooks](https://dashboard.stripe.com/webhooks) section in Stripe
-2. Click `Add endpoint`
-3. Add the value you got from `webhookUrl` in the `Endpoint URL` field. The value has a format similar to this URL: `https://api.fliplet.com/v1/billing/webhook/apps/8a85a2edc3f3a774ac06f`
-4. Choose the following events to be sent:
-    - `checkout.session.completed`
-    - `checkout.session.async_payment_succeeded`
-    - `customer.subscription.updated`
-    - `customer.subscription.deleted`
-    - `customer.subscription.created`
+**Recorded on a row:** the first payment only. Renewals and cancellations reach you as Stripe events through `Customers.getLogs()`. See the [membership example](#a-monthly-membership-for-signed-in-members).
 
-The two `checkout.session` events are what let Fliplet record a completed payment on
-its own, without depending on the buyer's browser coming back to your app. Enable both:
-`completed` covers the ordinary card path, and `async_payment_succeeded` is the
-settlement of a delayed payment method, which can arrive minutes or days later. An
-endpoint subscribed only to the `customer.subscription` events will never record a
-one-off checkout.
+```js
+// customer: from Customers.create() for the signed-in member
+Fliplet.Payments.Checkout.create({
+  mode: 'subscription',
+  customer: customer.id,
+  line_items: [{
+    quantity: 1,
+    price_data: {
+      currency: 'usd',
+      unit_amount: 1500, // $15.00 a month
+      recurring: { interval: 'month' },
+      product_data: { name: 'Monthly membership' }
+    }
+  }]
+});
+```
 
-Fliplet does not act on `checkout.session.async_payment_failed`. If a delayed payment
-method fails after your screens have already marked a row as paid, that row is not
-reverted. Check this before you offer delayed methods such as SEPA Direct Debit or
-Klarna, and handle failed settlements yourself.
+### Free trial on a subscription
+
+**Recorded on a row:** no. The trial's first payment is zero, and a zero total is never recorded. Follow the subscription through `Customers.getLogs()`.
+
+```js
+Fliplet.Payments.Checkout.create({
+  mode: 'subscription',
+  customer: customer.id,
+  // A recurring Price from your Stripe Dashboard
+  line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }],
+  subscription_data: { trial_period_days: 14 }
+});
+```
+
+### Donation or pay what you want
+
+**Recorded on a row:** yes, when the amount clears `minimumAmountTotal`. Convert the buyer's amount to the smallest currency unit.
+
+```js
+// The amount the buyer typed, in dollars, such as 25
+var amount = Number(document.querySelector('#donation-amount').value);
+
+if (amount > 0) {
+  Fliplet.Payments.Checkout.create({
+    mode: 'payment',
+    submit_type: 'donate', // Stripe's button reads "Donate"
+    line_items: [{
+      quantity: 1,
+      price_data: {
+        currency: 'usd',
+        unit_amount: Math.round(amount * 100), // $25 becomes 2500
+        product_data: { name: 'Donation' }
+      }
+    }]
+  });
+}
+```
+
+### Promo codes and tax
+
+**Recorded on a row:** yes. The minimum amount is checked after discounts. A 100% code completes checkout with a zero total, which is never recorded, so don't offer 100% codes on orders you record. Set up promo codes and Stripe Tax in your Stripe Dashboard first, in each mode.
+
+```js
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: lineItems,
+  allow_promotion_codes: true, // the buyer types a code on Stripe's page
+  automatic_tax: { enabled: true } // Stripe works out the tax
+});
+```
+
+### An invoice for a paid order
+
+**Recorded on a row:** yes. Stripe creates an invoice after the payment, and emails it when invoice emails are turned on in your Stripe settings.
+
+```js
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: lineItems,
+  customer_email: buyerEmail,
+  invoice_creation: { enabled: true }
+});
+```
+
+### Deposit, then the balance
+
+**Recorded on a row:** yes, per row. Run one checkout for each payment, each with its own order row.
+
+### Save a card for later
+
+`mode: 'setup'` saves a card in Stripe. **Recorded on a row:** no. There is no API to charge the saved card later.
+
+### What isn't supported
+
+`Fliplet.Payments` does not support these, so don't build around them:
+
+- Stripe's embedded or custom checkout (`ui_mode`). Only the hosted checkout page works.
+- Your own `success_url` or `cancel_url`. Fliplet sets both and brings the buyer back through the checkout window.
+- Refunds from the project. Refund in the Stripe Dashboard. Fliplet does not change the row back.
+- Sending a Stripe invoice that the customer pays later. To collect later, save the order unpaid and send the buyer a link to a screen that opens checkout for that row.
+- Charging a saved card later, without the buyer present.
+- App Store or Google Play in-app purchases.
+
+## How it works
+
+1. Your screen calls `Fliplet.Payments.Checkout.create()` from a button click.
+2. Fliplet's server creates the Checkout Session in Stripe with your project's secret key.
+3. Stripe's hosted checkout opens in a new window (an in-app browser on mobile). The buyer pays there.
+4. The window closes and the promise settles. Fliplet asks Stripe how the checkout ended, so the result does not depend on the window reporting back.
+5. Stripe calls Fliplet's webhook. If you set up [payment recording](#recording-payments-on-a-data-source-row), Fliplet marks the order row paid, even when the buyer's browser has closed.
+
+**Open checkout straight from the click.** Browsers only open a window for a short time after a click, and `Checkout.create()` already makes two quick server calls before it opens one. Do slower work, such as loading products or saving the order, before the buyer clicks Pay, so the click handler only calls `Checkout.create()`.
+
+**What Fliplet sends to Stripe.** Everything you pass to `Checkout.create()` goes to Stripe as you sent it, with three exceptions. Fliplet sets `success_url` and `cancel_url` itself, removes `flPurchaseToken`, and replaces the `flFulfilment` and `flOrigin` keys in `metadata`.
+
+**Stripe API version.** Fliplet sends no `Stripe-Version` header, so every request uses the default API version of the Stripe account that owns the keys. You can see it in Stripe's Workbench. That version decides which options Stripe accepts. When Stripe rejects an option, its error message comes back as the `Checkout.create()` rejection. Webhook events use the API version set on the webhook endpoint. See [Stripe API versions](https://docs.stripe.com/api-versions).
+
+**One set of keys per project.** The keys are saved once for the project you edit in Studio. Studio preview and the published project use the same keys.
+
+Stripe references you will need:
+
+- [Checkout Session create](https://docs.stripe.com/api/checkout/sessions/create): every option `Checkout.create()` accepts
+- [The Checkout Session object](https://docs.stripe.com/api/checkout/sessions/object): what Stripe returns and sends in webhooks
+- [Event types](https://docs.stripe.com/api/events/types): the webhook events you can subscribe to
+- [Testing](https://docs.stripe.com/testing): test cards and failure scenarios
+
+## Before you start
+
+You need a [Stripe account](https://stripe.com/). Use test mode until checkout works end to end.
+
+In a V3 project, the AI builder's Stripe setup form does steps 2 and 3 for you: it saves the keys and the optional products data source, shows the webhook URL and saves the signing secret. You only add the endpoint in Stripe.
+
+### 1. Add the dependency
+
+Add `fliplet-payments` to your project or screen dependencies.
+
+### 2. Save your Stripe keys
+
+Save the keys with `Fliplet.Payments.Configuration.update()`, signed in to Studio as a user of the project's organization. The keys are stored in the organization's credentials for this project, never in the project's settings or code. Checkout works as soon as the keys are saved.
+
+<p class="warning">Run this from the browser console or a one-off script while signed in to Studio. Never put it in a screen: anyone using the project could read your secret key.</p>
+
+```js
+// Run once, signed in to Studio.
+// Get the keys from https://dashboard.stripe.com/apikeys (test mode first).
+Fliplet.Payments.Configuration.update({
+  provider: 'stripe',
+  providerPublicKey: 'pk_test_51Hx...', // Publishable key
+  providerPrivateKey: 'sk_test_51Hx...', // Secret key
+  productsDataSourceId: 123 // Optional: only if you sell from a products data source
+}).then(function (result) {
+  // Add this URL as a webhook endpoint in Stripe, see the next step.
+  // It looks like https://api.fliplet.com/v1/billing/webhook/apps/8a85a2edc3f3a774ac06f
+  console.log('Webhook URL:', result.webhookUrl);
+});
+```
+
+Calling it again updates the fields you pass. Fields you leave out, such as `productsDataSourceId`, keep their saved values.
+
+### 3. Add the webhook in Stripe
+
+The webhook is what lets Fliplet [record payments on a row](#recording-payments-on-a-data-source-row) and store events for `Customers.getLogs()`.
+
+1. In Stripe, go to [Developers > Webhooks](https://dashboard.stripe.com/webhooks) and click **Add endpoint**.
+2. Paste the `webhookUrl` from the previous step into **Endpoint URL**.
+3. Select the events you need:
+
+| Events | Needed for |
+|---|---|
+| `checkout.session.completed` and `checkout.session.async_payment_succeeded` | Recording payments on a row. `async_payment_succeeded` is the settlement of a delayed payment method, which can arrive minutes or days later |
+| `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | Following subscriptions through `Customers.getLogs()` |
+
+Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment.
+
+Fliplet does not act on `checkout.session.async_payment_failed`. If a delayed payment method fails after the payment was recorded, Fliplet does not change the row back, so check Stripe before offering methods such as SEPA Direct Debit.
 
 ![Stripe webhook](../assets/img/stripe-webhook.png)
 
+4. Save the endpoint and copy its **Signing secret**:
 
-Save changes to add the endpoint, then copy the value of the `Signing secret`:
+![Stripe signing secret](../assets/img/stripe-secret.png)
 
-![Stripe webhook](../assets/img/stripe-secret.png)
-
-Finally, configure your signing secret in the Fliplet app by running the following JS API as a logged in Studio user:
+5. Save the signing secret, signed in to Studio:
 
 ```js
-// Run this once while logged in as a Studio user
-// to set up or update the signing secret from Stripe.
-Fliplet.Payments.Configuration.updateSigningSecret('whsec_123abc').then(function () {
-  // Configuration has been set successfully.
-  // Your app is now ready to start checkout sessions.
+// Run once, signed in to Studio.
+Fliplet.Payments.Configuration.updateSigningSecret('whsec_...').then(function () {
+  // Stripe's webhook deliveries can now be verified.
 });
 ```
 
-Once the webhook has been set up, you can start to configure your data source with the products you want to list.
+## Quick start: a one-off checkout
 
----
+This is the smallest checkout that works: a buyer pays $25.00 for one workshop ticket. It needs no products data source and no sign-in.
 
-### 3. Configure the products
-
-Use the "App data" section of Fliplet Studio or the Data Sources JS APIs to manage a list of products for users to buy. Each product requires the following information:
-
-- Name: `string`
-- Price: `float`
-- Price ID: `string` - the ID or hash as found in your payment provider
-
-Here's an example Data Source containing a few products:
-
-| Name         | Description              | Price | Price ID                            |
-|--------------|--------------------------|-------|-------------------------------------|
-| Premium plan | A fancy premium plan     | 1.00  | price_1HAuW7JNczvHKhMA2lbd8xjs      |
-| Gold plan    | A even fancier gold plan | 2.50  | price_2HAuW7sNczvfKhMA2lbd1xjx      |
-
-Once you have set up one or more products you're ready to start accepting payments in your app.
-
----
-
-### 4. Add code to initiate a checkout session
-
-Our JS APIs allow your apps to read the list of products you have configured and then initiate a checkout process for one of your products.
-
-You want to first read the list of products, then let the user choose one (and its quantity) and then initiate a checkout session.
-
-These are the two JS APIs you need to use to achieve what has been described above:
-
-- `Fliplet.Payments.Products.get()` - fetch the list of products you have configured in the data source
-- `Fliplet.Payments.Checkout.create(options)` - initiate a checkout session to let the user buy a product
-
-Moreover, although not required it is recommended that you use the following JS API to create a customer on Stripe:
-
-- `Fliplet.Payments.Customers.create(options)` - create a customer (if it's existing then it just gets returned)
-
-Here's a full example to help you getting started:
+The buyer's browser sends the amount, so treat it as what the buyer asked to pay, not as proof of payment. This example records nothing. Never mark an order paid from the page: set up [payment recording](#recording-payments-on-a-data-source-row) so Fliplet's webhook does it.
 
 ```js
-// Get the list of products
-Fliplet.Payments.Products.get().then(function (products) {
+document.querySelector('#buy-ticket').addEventListener('click', function () {
+  var buyerEmail = document.querySelector('#email').value.trim();
 
-  // Create or get a customer by email
-  return Fliplet.Payments.Customers.create({
-    email: 'john@example.org'
-  }).then(function(customer) {
-    // Save customer.id if required
-
-    // Initiate a checkout session to the payment provider
-    return Fliplet.Payments.Checkout.create({
-      // Options for the payment provider.
-      // Refer to the Stripe documentation for the list
-      // of available options you can use:
-      // https://stripe.com/docs/api/checkout/sessions/create
-      mode: 'payment',
-      customer: customer.id,
-
-      // Specify the list of items
-      // https://stripe.com/docs/api/checkout/sessions/create#create_checkout_session-line_items
-      line_items: [
-        {
-          price: products[0]['Price ID'],
-          quantity: 1
-        },
-        {
-          price: products[1]['Price ID'],
-          quantity: 2
-        }
-      ]
-    }).then(function onCheckoutCompleted(session) {
-      // The checkout session has been completed.
-      // The user was successfully charged for the product.
-      //
-      // Resolves with the checkout session: id, currency, customer,
-      // customer_details and customer_email.
-      console.log(session.id);
-    }, function onCheckoutFailed(err) {
-      // The checkout did not complete. See "Telling a failed payment
-      // from an unfinished one" below before showing this to a buyer.
-    });
-  });
-});
-```
-
-Leave out `payment_method_types`: Stripe then offers the payment methods enabled in your Stripe Dashboard.
-
-### Charging a price your app works out
-
-When the app calculates the total itself (a registration with member rates, a booking priced by date, a cart with add-ons), pass each item's price with `price_data` instead of a Stripe Price ID. No products data source or Stripe products are needed.
-
-```js
-// order: a row the app saved before checkout, with the line items it priced
-Fliplet.Payments.Checkout.create({
-  mode: 'payment',
-  line_items: order.lineItems.map(function (item) {
-    return {
-      quantity: item.quantity,
+  Fliplet.Payments.Checkout.create({
+    mode: 'payment',
+    line_items: [{
+      quantity: 1,
       price_data: {
         currency: 'usd',
-        unit_amount: item.unitAmountCents, // smallest currency unit: 30500 = $305.00
-        product_data: { name: item.name }
+        unit_amount: 2500, // smallest currency unit: 2500 = $25.00
+        product_data: { name: 'Workshop ticket' }
       }
-    };
-  }),
-  // Lets Fliplet mark this row paid from Stripe's webhook.
-  // See "Recording a payment when the buyer's browser does not come back"
-  client_reference_id: order.id.toString(),
-  // The row's secret order reference, proving this buyer owns the row.
-  // See "Proving the buyer owns the row"
-  flPurchaseToken: order.reference
-}).then(function (session) {
-  // Checkout completed: show the confirmation from the order the page already holds
-}, function (err) {
-  // See "Telling a failed payment from an unfinished one"
+    }],
+    // Optional. Stripe pre-fills it and sends its receipt there.
+    // Leave it out rather than sending an empty string, which Stripe rejects.
+    customer_email: buyerEmail || undefined
+  }).then(function (session) {
+    // Checkout completed. session.id is the Stripe Checkout Session ID.
+    showConfirmation(session.id);
+  }).catch(handleCheckoutError); // defined in "Handling the result" below
 });
 ```
 
-The buyer's browser sends these amounts, so treat them as the buyer's request, not proof of payment. Record the payment with `paymentFulfilment` below, and set `minimumAmountTotal` to your cheapest legitimate order.
+Leave out `payment_method_types`. Stripe then offers the payment methods turned on in your Stripe Dashboard.
 
----
+## Handling the result
 
-## Recording a payment when the buyer's browser does not come back
+**When the promise resolves**, the checkout completed. That is not always money in your account:
 
-Everything in the example above runs in the buyer's browser. If that browser closes,
-loses its connection, or is put to sleep by the phone before Stripe's confirmation is
-handled, the payment succeeds in Stripe while your app never learns about it. The
-buyer is charged, their order stays pending, and nothing you can write in the page
-fixes it — the code that would react is in the page that has gone away.
+- A delayed payment method (bank debit, Klarna) completes before the money arrives.
+- A zero-total checkout, such as a 100% promo code or a free trial, completes without a payment.
+- `mode: 'setup'` completes without a payment.
 
-Fliplet can record these payments for you from the Stripe webhook instead. Configure
-`paymentFulfilment` on the app and Fliplet will mark the row itself when Stripe
-confirms the payment.
+It resolves with the session as it was when checkout started: `id`, `currency`, `customer`, `customer_details` and `customer_email`. It does not include `amount_total` or `payment_status`, and `customer_details` is usually `null`. Show the confirmation from the order your page already holds.
 
-This only covers checkout sessions created with `Fliplet.Payments.Checkout.create()`.
-Fliplet marks each of those sessions when it creates them, and the webhook ignores any
-session without that mark, including ones that set `client_reference_id`. Sessions
-from Stripe Payment Links, the Stripe Dashboard or another integration are never
-recorded.
-
-`paymentFulfilment` is an **app setting**, and it takes this shape:
+**When the promise rejects**, the reason tells you what happened. `T()` is Fliplet's translation function, available in every project. The rejection is the translated text, so compare against `T(...)`, not the key:
 
 ```js
+function handleCheckoutError(error) {
+  if (error === T('app.payments.error.paymentIncomplete')) {
+    // Stripe says the checkout ended without a payment. Nothing was charged.
+    // A blocked pop-up also lands here, because no Stripe page opened.
+    showMessage('Your payment was not completed. You can try again.');
+  } else if (error === T('app.payments.error.paymentPending')) {
+    // Fliplet stopped watching before Stripe decided. The payment may still
+    // succeed, and the webhook records it if it does.
+    showMessage('Your payment is still being confirmed. Please do not pay again.');
+  } else {
+    // Checkout did not start: Stripe rejected an option, the order was
+    // refused (403), or the network failed. Log the cause for debugging.
+    console.error('Checkout could not start:', Fliplet.parseError(error));
+    showMessage('Checkout could not start. Please try again.');
+  }
+}
+```
+
+Treat `paymentPending` differently from `paymentIncomplete`. Telling a buyer their card was not charged while the charge is still in flight is how a second charge happens.
+
+## Recording payments on a data source row
+
+Everything in the quick start runs in the buyer's browser. If that browser closes, loses its connection or is put to sleep before Stripe's confirmation arrives, the payment succeeds in Stripe while your project never finds out. Payment recording fixes this: Fliplet marks the row paid from Stripe's webhook, whatever happens to the browser.
+
+Recording works only for checkouts created with `Fliplet.Payments.Checkout.create()`. Fliplet marks each of those sessions when it creates them, and the webhook ignores any session without that mark. Sessions from Stripe Payment Links, the Stripe Dashboard or another integration are never recorded.
+
+**Limits to know before you start:**
+
+- One currency per project, set by `expectedCurrency`.
+- `minimumAmountTotal` is one floor for the whole project, not the price of each order. Fliplet does not compare the amount paid with the order: a buyer who changes the amount in their browser can pay the floor for a more expensive order and still have it marked paid. Set the floor to your cheapest genuine order after any discount, and compare payments with orders in the Stripe Dashboard when amounts matter.
+- A zero total is never recorded, and neither is `mode: 'setup'`.
+- A subscription records its first payment only.
+- Details Stripe collects, such as a shipping address or phone number, stay in Stripe. Fliplet writes only the status and the Stripe IDs to the row.
+
+### The `paymentFulfilment` setting
+
+Recording is configured with the `paymentFulfilment` project setting:
+
+```json
 {
   "paymentFulfilment": {
     "dataSourceId": 123456,
     "statusColumn": "Payment Status",
     "paidValue": "Paid",
-
-    // Optional columns, filled only where the row leaves them blank
+    "expectedCurrency": "usd",
+    "minimumAmountTotal": 2500,
+    "ownershipTokenColumn": "Order Reference",
     "sessionColumn": "Stripe Session ID",
     "paymentIntentColumn": "Stripe Payment Intent ID",
     "customerColumn": "Stripe Customer ID",
-
-    // Required guards -- a target missing either will not fulfil
-    "expectedCurrency": "eur",
-    "minimumAmountTotal": 100,
-
-    // Runs the data source's own update hooks for the recorded payment.
-    // Off by default -- read "Update hooks" below before turning it on.
     "runUpdateHooks": false
   }
 }
 ```
 
-`expectedCurrency` and `minimumAmountTotal` (in the currency's smallest unit) are
-mandatory. A session in another currency, or one that collected less than
-`minimumAmountTotal`, will not mark a row paid.
+| Key | Required | Meaning |
+|---|---|---|
+| `dataSourceId` | Yes | The orders data source. It must belong to the project you edit in Studio |
+| `statusColumn` | Yes | The column Fliplet writes when the payment is confirmed |
+| `paidValue` | Yes | The value written to `statusColumn`, such as `Paid` |
+| `expectedCurrency` | Yes | Three-letter currency code. A payment in another currency is not recorded |
+| `minimumAmountTotal` | Yes | The smallest total that counts, in the currency's smallest unit (2500 = $25.00). Must be above 0 |
+| `ownershipTokenColumn` | For guest buyers | A column holding a secret per-row reference. See [Proving the buyer owns the row](#proving-the-buyer-owns-the-row) |
+| `sessionColumn`, `paymentIntentColumn`, `customerColumn` | No | Filled with Stripe's IDs, only where the row leaves them blank |
+| `runUpdateHooks` | No | Runs the data source's update hooks for the recorded payment. Off by default. See [Update hooks](#update-hooks) |
 
-`minimumAmountTotal` is **one minimum for the whole app**. Fliplet does not compare
-the amount charged with the price of the particular row being paid for. If your app
-sells more than one price, a checkout for the cheaper item can mark a row for the more
-expensive one as paid, as long as it clears the minimum. Set `minimumAmountTotal` to
-your lowest genuine price, and do not rely on it to protect higher-priced rows. Those
-need their own check that the amount paid matches the row.
+Without `dataSourceId`, `statusColumn` or `paidValue`, Fliplet treats the project as not recording payments and logs nothing.
 
----
+Your checkout must name the row with `client_reference_id`, as a string, and send the row's secret reference:
 
-### Update hooks
+```js
+// orderId and orderReference come from the order you saved before checkout
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: lineItems,
+  client_reference_id: String(orderId),
+  flPurchaseToken: orderReference // see "Proving the buyer owns the row"
+});
+```
 
-When `runUpdateHooks` is `true`, the webhook's write fires the data source's update
-hooks, such as confirmation emails or workflow calls. Your screens usually write the
-same row when the buyer returns from Stripe, and that write fires the same hooks. An
-update hook with no condition therefore runs twice: two confirmation emails, or a
-workflow called twice.
+A paid checkout without `client_reference_id` is not recorded, and Fliplet logs why (see [When a payment isn't recorded](#when-a-payment-isnt-recorded)).
 
-Before turning `runUpdateHooks` on, check every update hook on the data source. Each
-one should fire only on the change it cares about, for example when `Payment Status`
-becomes `Paid`, and be safe to run twice. Decide whether the webhook or your screens
-send the confirmation, not both.
+### What the data source needs
 
----
+- It belongs to the project you edit in Studio, not its published copy or another project.
+- `statusColumn` and every column you name exist. If the data source has no column list, a misspelled `statusColumn` is not caught: the value is written under the misspelled name and the real column stays unchanged.
+- Buyers may create rows but never write the status or Stripe columns. Exclude them from the insert rule, and from any update rule buyers have, so nobody can mark an order paid. Fliplet's webhook writes those columns itself.
 
-### What the data source has to satisfy
+Security rules for an orders data source where guests buy and nobody reads orders back in the project:
 
-The data source you point at must belong to the **master app**, the one you edit in
-Studio. Fliplet will not write into a data source owned by any other app, including
-the app's own published copy or an unrelated app in the same organization.
-`statusColumn` must also be a real column on that data source. Fliplet only checks
-this when the data source has a column list. If the list is empty, a misspelled
-`statusColumn` is not caught: the value is written under that misspelled key and the
-real status column stays unchanged.
+```json
+[
+  {
+    "type": ["insert"],
+    "allow": "all",
+    "exclude": ["Payment Status", "Stripe Session ID", "Stripe Payment Intent ID", "Stripe Customer ID"]
+  }
+]
+```
 
-Both of these fail **silently from the app's point of view**: the payment is not
-recorded, no error reaches your screens, and the row is left exactly as it was. If
-payments stop being recorded after a change, check these before anything else.
+With these rules, `connection.insert()` resolves with the new row's `id` but not its data, because buyers can't read orders. Keep the values you need, such as the order reference, in your own variables.
 
-This matters most when an app is **copied**. The copy inherits `paymentFulfilment`
-verbatim, still pointing at the original app's data source, so nothing is recorded
-until you repoint `dataSourceId` at the copy's own data source. Checkout fails too, and
-that one is not silent: the row named by `client_reference_id` does not exist in the
-configured data source, so the ownership check refuses it with a `403`.
+Treat a blank status as unpaid.
 
----
+### Proving the buyer owns the row
 
-### Setting it on the app
+`client_reference_id` arrives from the browser, and row IDs are sequential and easy to guess. Before creating the session, Fliplet checks that the buyer may pay for the row they named. Otherwise a buyer could pay against someone else's order and have it marked paid on their behalf.
 
-Save it with the RESTful API, against the **master app's ID** (the app you edit in
-Studio), authenticated as a Studio user with edit rights on that app. See
-[Saving settings](v3/app-settings#saving-settings) for how to make the request.
+The check passes in one of two ways:
+
+- **Access rules.** The buyer is signed in and the data source's rules let them update that row.
+- **A per-row secret.** Name a column with `ownershipTokenColumn` and send its value as `flPurchaseToken`. Use this for guests, and also for signed-in buyers when your rules don't grant them updates.
+
+Generate the secret when you create the row, for example with `crypto.randomUUID()`. It must be at least 16 characters (16 bytes). A shorter or blank value authorizes nothing. Fliplet removes `flPurchaseToken` before calling Stripe, so the secret never reaches a third party.
+
+If neither check passes, checkout is refused with a `403` and the buyer never reaches Stripe.
+
+<p class="warning">Saving <code>paymentFulfilment</code> turns on this check for checkouts in Studio preview and in the published project at once, before any republish. If the project's screens don't send <code>flPurchaseToken</code> yet and its rules don't grant buyers an update, every checkout starts failing. Ship the token first, then turn on recording.</p>
+
+### Saving the setting
+
+Save `paymentFulfilment` with the REST API against the ID of the project you edit in Studio, signed in as a Studio user who can edit it. In a V3 project, the AI builder saves it for you. See [Saving settings](v3/app-settings#saving-settings).
 
 ```
 POST v1/apps/:masterAppId/settings
@@ -360,225 +431,409 @@ POST v1/apps/:masterAppId/settings
     "dataSourceId": 123456,
     "statusColumn": "Payment Status",
     "paidValue": "Paid",
-    "sessionColumn": "Stripe Session ID",
-    "paymentIntentColumn": "Stripe Payment Intent ID",
-    "customerColumn": "Stripe Customer ID",
-    "expectedCurrency": "eur",
-    "minimumAmountTotal": 100
+    "expectedCurrency": "usd",
+    "minimumAmountTotal": 2500,
+    "ownershipTokenColumn": "Order Reference"
   }
 }
 ```
 
-The endpoint returns a `403` for a published app's ID, so always use the master's.
+The endpoint returns a `403` for a published project's ID, so always use the ID of the project you edit in Studio. It replaces `paymentFulfilment` as a whole: always send the complete object. Sending only the fields you want to change deletes the rest.
 
-The request merges into the app's existing settings **at the top level only**: other
-settings are left alone, but `paymentFulfilment` itself is replaced as a whole. Always
-send the complete object. Sending only the fields you want to change deletes the rest,
-and a value without `expectedCurrency` and `minimumAmountTotal` stops fulfilment
-working.
+<p class="warning">Don't use <code>Fliplet.App.Settings.set()</code> for this. In a published project it targets the published copy, which the endpoint refuses with a <code>403</code>.</p>
 
-<p class="warning">Do not use <code>Fliplet.App.Settings.set()</code> for this. It saves to whichever app the code is running in. In a published app that is the published copy, which the endpoint refuses with a <code>403</code>. In Studio preview and Fliplet Viewer it makes no request at all: it only changes the settings held in the page, the promise resolves, and nothing is saved.</p>
+**Republish after every change.** Checkout reads the published project's copy of the setting, or the Studio project's when the project has never been published with one. The webhook always reads the Studio project's copy. If the two name different data sources, payments are not recorded, and each one logs `session carries no valid server-issued fulfilment binding`.
 
-#### Which copy of the setting is used
+When a project is copied, the copy has no Stripe keys: its checkout fails with "Payments have not been configured for this app" until you save keys for it. It gets its own webhook URL, so add a new endpoint in Stripe with its own signing secret, and point `paymentFulfilment` at the copy's own data source.
 
-Checkout and the webhook do not read the setting from the same app:
+### Update hooks
 
-- **Checkout** (the ownership check, `ownershipTokenColumn`, and the data source the
-  session is tied to) uses the **published app's** copy, which it receives when you
-  publish.
-- **The webhook** (the guards, `statusColumn`, `paidValue`, the optional columns and
-  `runUpdateHooks`) always uses the **master app's** copy. Changes to those fields
-  apply to the next payment, without republishing.
+With `runUpdateHooks` set to `true`, the webhook's write runs the data source's update hooks, such as a confirmation email.
 
-The two copies must name the same `dataSourceId`. Each session is tied to the data
-source the published app named at checkout, and the webhook ignores a session whose
-data source does not match the master's. If you change `dataSourceId` on the master and
-do not republish, every payment is **silently not recorded**. **Republish whenever you
-change `paymentFulfilment`**, so both copies stay the same.
+- If your screens also write the row when the buyer returns, the same hooks run again, so an update hook with no condition sends two emails. Make each update hook fire only on the change it cares about, for example when `Payment Status` becomes `Paid`, and decide whether the webhook or your screens send the confirmation.
+- A hook with a `triggers` list runs from the webhook only when that list includes `webhook`. Leave `triggers` out, or add `webhook`.
 
-`Fliplet.App.Settings.get('paymentFulfilment')` in the published app shows the
-checkout copy, not the one the webhook uses. To see the webhook's copy, read the master
-app's settings with `GET v1/apps/:masterAppId/settings`.
+Log-triggered App Actions see the webhook's write either way, as a `dataSource.entry.update` on the project the checkout was opened from.
 
-Which row gets marked is taken from `client_reference_id` on the checkout session, so
-your checkout call must set it:
+### When a payment isn't recorded
 
-```js
-Fliplet.Payments.Checkout.create({
-  mode: 'payment',
-  line_items: lineItems,
-  client_reference_id: entryId.toString()
-});
-```
+For a project with payment recording, Fliplet writes payment outcomes to the project's audit log. These entries hold IDs and the values that failed, never buyer details.
 
----
+| Log type | Meaning | `data` |
+|---|---|---|
+| `app.billing.recorded` | The row was marked paid. The row's ID is in the log's `dataSourceEntryId` | `sessionId`, `dataSourceId`, `statusColumn`, `paidValue`, `source` |
+| `app.billing.notRecorded` | The payment, or a webhook delivery, could not be written to a row | `reason`, plus `sessionId`, `entryId` and the values that failed when there is a session |
+| `app.billing.pending` | Checkout completed but a delayed payment method hasn't settled. Nothing to fix: it's recorded when the money arrives | `sessionId`, `entryId`, `paymentStatus`, `eventType` |
+| `app.billing.recordedWithout` | The row was marked paid but a follow-up step, such as log triggers, did not run | `step`, `reason`, `sessionId`, `entryId` |
 
-### Proving the buyer owns the row
+Common `reason` values and their fixes:
 
-`client_reference_id` arrives from the browser, and entry IDs are sequential and
-guessable. Fliplet therefore checks, before creating the session, that the caller is
-entitled to the row they named — otherwise a buyer could pay against someone else's
-order and have it fulfilled on their behalf.
+- `session currency does not match the configured currency`: change `expectedCurrency` or the checkout's `currency`.
+- `session amount is below the configured minimum`: lower `minimumAmountTotal` to your cheapest genuine order after discounts. A zero total can never be recorded.
+- `checkout did not set client_reference_id, so no row was named`: send `client_reference_id` with the checkout.
+- `statusColumn is not a column of the configured data source`: fix the column name.
+- `session carries no valid server-issued fulfilment binding`: the checkout did not come from `Checkout.create()` for this row, or `dataSourceId` changed without republishing.
+- `Stripe's webhook signature could not be verified; most often the saved signing secret belongs to another endpoint or mode`: save the signing secret of this endpoint, in the same mode as your keys.
+- `the webhook signing secret has not been saved for this project`: save it with `Configuration.updateSigningSecret()`.
 
-The check passes in either of two ways.
+Fliplet logs nothing for a payment the row had already recorded, such as a Stripe redelivery.
 
-**By the data source's access rules.** If your buyers sign in to the app, and the
-rules allow that user to update their own row, nothing further is needed.
-
-**By a per-row token.** Apps whose buyers have no account cannot satisfy any rule —
-with no identity there is nothing for `loggedIn` or a user rule to match. For those
-apps, name a column holding a per-row secret the buyer already has, such as a
-registration UUID or order reference:
+To read these entries, query the audit log of the project you edit in Studio, signed in as one of its editors. The audit log needs a paid plan. In a V3 project, the AI builder reads it for you.
 
 ```js
-{
-  "paymentFulfilment": {
-    // ...
-    "ownershipTokenColumn": "Registration Unique ID"
+// Run signed in to Studio. masterAppId is the ID of the project you edit.
+Fliplet.API.request({
+  url: 'v1/apps/' + masterAppId + '/logs',
+  method: 'POST',
+  data: {
+    where: { type: ['app.billing.notRecorded', 'app.billing.pending', 'app.billing.recorded'] },
+    order: [['createdAt', 'DESC']],
+    limit: 20
   }
-}
-```
-
-and present that value when creating the session:
-
-```js
-Fliplet.Payments.Checkout.create({
-  mode: 'payment',
-  line_items: lineItems,
-  client_reference_id: entryId.toString(),
-  flPurchaseToken: registrationUniqueId
+}).then(function (response) {
+  response.logs.forEach(function (log) {
+    console.log(log.createdAt, log.type, log.data.reason || '');
+  });
 });
 ```
 
-The stored value must be at least 16 bytes long (16 characters for plain ASCII values
-such as UUIDs). A short or blank column authorises nothing, or every row with an empty
-token would be claimable. `flPurchaseToken` is removed from the payload before it is forwarded to Stripe, so the secret is never
-handed to a third party. A `Fl-Purchase-Token` request header is accepted too, for
-callers that can set one.
+Every verified delivery from Stripe also writes an `app.billing` entry, which holds the event's data: the Stripe object, buyer details included. No `app.billing` entry for a payment means Stripe never delivered it or Fliplet rejected the delivery: look for an `app.billing.notRecorded` entry about the signing secret or keys, then check the endpoint's events and delivery attempts in Stripe.
 
-If neither route succeeds the checkout is refused with a `403`, and the buyer is never
-sent to Stripe.
+## Test mode and going live
 
-> **Enabling `paymentFulfilment` on an existing app turns this check on for the first
-> time.** If your app has an `ownershipTokenColumn` but its screens do not yet send
-> `flPurchaseToken`, and its access rules do not grant the buyer an update, every
-> checkout will start failing. Ship the token first, then enable fulfilment.
+The same code runs in test and live mode, because your keys never appear in it. Going live changes the saved keys, the webhook endpoint and, for a catalog, the Price IDs. Never write a second version of your checkout code for live mode.
 
----
+**Testing.** With test keys, pay with Stripe's test card `4242 4242 4242 4242`, any future expiry date and any CVC. No money moves. See [Testing](https://docs.stripe.com/testing) for declines and other scenarios.
 
-### Telling a failed payment from an unfinished one
+<p class="warning">Studio preview and the published project share one set of keys. Once live keys are saved, a checkout in Studio preview charges a real card.</p>
 
-When a checkout does not complete, the rejection carries one of two reasons, and they
-mean different things:
+**Going live.** In a V3 project, the AI builder runs its Stripe setup form again with your live values. Otherwise:
 
-- `app.payments.error.paymentIncomplete` — Stripe told us this checkout ended without
-  a payment. A verdict.
-- `app.payments.error.paymentPending` — we stopped watching before Stripe committed
-  either way. The absence of a verdict; the payment may still succeed.
+1. Save your live keys with `Configuration.update()`. This replaces the test keys.
+2. In Stripe's live mode, add a webhook endpoint with the same Fliplet URL and the same events. Live mode has its own endpoints.
+3. Save the live endpoint's signing secret with `Configuration.updateSigningSecret()`. Until you do, live deliveries fail and Stripe retries them, so payments made in between are recorded once the secret is saved, as long as Stripe is still retrying.
+4. For a catalog, update the products data source with the live Price IDs. Test and live Price IDs are different values for the same product.
+5. Repeat in live mode any Stripe setup you made in test mode, such as Prices, promo codes, Stripe Tax and billing portal settings.
 
-The promise rejects with the translated message, not the key, so compare against `T()`:
+`paymentFulfilment` doesn't change.
 
-```js
-.catch(function (err) {
-  if (err === T('app.payments.error.paymentIncomplete')) {
-    // No payment was taken: let the buyer try again
-  } else {
-    // Still being confirmed: tell the buyer not to pay again
-  }
-});
-```
+## Worked examples
 
-Treat them differently. Telling a buyer their card was not charged while the charge is
-still in flight is how a second charge happens. On `paymentPending`, tell the buyer the
-payment is still being confirmed and that they should not pay again — if the payment
-does go through, the webhook records it.
+### An event registration priced by the project
 
-Note also that a blocked pop-up surfaces as `paymentIncomplete`, because no Stripe page
-ever opened. If buyers report this without having seen a payment form, check the
-browser's pop-up blocker before looking at the payment itself.
+**Goal:** guests register for an event, the project works out the price, and each paid order is marked `Paid` even if the buyer closes the browser.
 
----
+**Prerequisites:** keys and a webhook with the checkout events ([Before you start](#before-you-start)), and the `fliplet-payments` dependency on the registration screen.
 
-## Advanced functionality
+**Steps:**
 
-### Check if payments have been configured for an app
+1. Create an `Orders` data source with these columns: `Order Reference`, `Attendee Name`, `Email`, `Ticket`, `Total Cents`, `Payment Status` and `Stripe Session ID`.
 
-Use the `Configuration.exists()` method to check whether payments have been configured for the app:
+   Expected result: the columns appear in the data source.
 
-```js
-Fliplet.Payments.Configuration.exists().then(function (isConfigured) {
-  if (isConfigured) {
-    // Payments are configured
-  } else {
-    // Payments are not configured
-  }
-});
-```
+2. Set its security rules so guests can create orders but can't set the payment columns:
 
----
+   ```json
+   [
+     {
+       "type": ["insert"],
+       "allow": "all",
+       "exclude": ["Payment Status", "Stripe Session ID"]
+     }
+   ]
+   ```
 
-## Customers and events
+   Expected result: a `connection.insert()` that includes `Payment Status` saves the row without it.
 
-### Create a customer
+3. Save the setting against the project you edit in Studio, then republish:
 
-Use the following JS API to create a customer, or return the existing record when it already exists for the given email:
+   ```json
+   {
+     "paymentFulfilment": {
+       "dataSourceId": 123456,
+       "statusColumn": "Payment Status",
+       "paidValue": "Paid",
+       "expectedCurrency": "usd",
+       "minimumAmountTotal": 8000,
+       "ownershipTokenColumn": "Order Reference",
+       "sessionColumn": "Stripe Session ID"
+     }
+   }
+   ```
 
-```js
-return Fliplet.Payments.Customers.create({
-  email: 'nvalbusa@fliplet.com'
-}).then(function(customer) {
-  // Use customer as required
-  console.log(customer);
-});
-```
+   `minimumAmountTotal` is the cheapest ticket, $80.00. A $305.00 order paid at $80.00 would still be marked `Paid`, so compare payments with orders in the Stripe Dashboard if that matters.
 
----
+4. Use one pricing function to show the price and to charge it:
 
-### Retrieve the list of payment-related events for a customer
+   ```js
+   // Prices in cents. One function for display and checkout,
+   // so what the buyer sees is what Stripe charges.
+   var PRICES = { full: 30500, singleDay: 24500, workshop: 8000 };
 
-Some providers are capable of returning a list of events made for a specific customer, including a list of successfull and failed charges. You can use the following JS API to retrieve a list of all logs generated for a customer:
+   function priceFor(ticket) {
+     return PRICES[ticket];
+   }
+   ```
+
+5. Save the order when the buyer confirms their details, before showing the Pay button:
+
+   ```js
+   var pendingOrder = null; // { id, reference, ticket, email }
+
+   document.querySelector('#review').addEventListener('click', function () {
+     var ticket = document.querySelector('#ticket').value; // 'full', 'singleDay' or 'workshop'
+     var email = document.querySelector('#email').value.trim();
+     var reference = crypto.randomUUID(); // the buyer's secret, at least 16 characters
+
+     Fliplet.DataSources.connectByName('Orders').then(function (orders) {
+       return orders.insert({
+         'Order Reference': reference,
+         'Attendee Name': document.querySelector('#name').value,
+         'Email': email,
+         'Ticket': ticket,
+         'Total Cents': priceFor(ticket)
+       });
+     }).then(function (row) {
+       // Buyers can't read orders, so the reply has the row's id but not its data.
+       pendingOrder = { id: row.id, reference: reference, ticket: ticket, email: email };
+       document.querySelector('#pay').disabled = false;
+     });
+   });
+   ```
+
+   Expected result: a row appears in `Orders` with a blank `Payment Status`.
+
+6. Start checkout from the Pay button, with nothing slow before it:
+
+   ```js
+   document.querySelector('#pay').addEventListener('click', function () {
+     if (!pendingOrder) {
+       return;
+     }
+
+     Fliplet.Payments.Checkout.create({
+       mode: 'payment',
+       line_items: [{
+         quantity: 1,
+         price_data: {
+           currency: 'usd',
+           unit_amount: priceFor(pendingOrder.ticket),
+           product_data: { name: 'Spring Conference: ' + pendingOrder.ticket }
+         }
+       }],
+       customer_email: pendingOrder.email || undefined,
+       client_reference_id: String(pendingOrder.id),
+       flPurchaseToken: pendingOrder.reference
+     }).then(function () {
+       // Show the confirmation from what the page holds. The webhook marks
+       // the row paid, usually within seconds.
+       showConfirmation(pendingOrder.ticket, priceFor(pendingOrder.ticket));
+     }).catch(handleCheckoutError);
+   });
+   ```
+
+   Expected result: Stripe's checkout opens, and after paying the confirmation shows.
+
+7. Pay with the test card `4242 4242 4242 4242`.
+
+**Verification:**
+
+- In Studio, the order row shows `Payment Status` as `Paid` and a `Stripe Session ID`.
+- The project's audit log has an `app.billing.recorded` entry for the session.
+- Guests can only be tested on the published project: Studio preview always carries your Studio sign-in. Publish, then pay again in a private browser window and check that row too.
+
+**Common pitfalls:**
+
+- The row stays blank: read the `app.billing.notRecorded` entry's `reason` in the audit log.
+- Checkout returns a `403`: `flPurchaseToken` is missing or doesn't match the row's `Order Reference`.
+- No `app.billing` entry at all: the webhook endpoint is missing the checkout events, or its deliveries are rejected (look for an `app.billing.notRecorded` entry about the signing secret).
+
+### A monthly membership for signed-in members
+
+**Goal:** a signed-in member subscribes to a monthly plan, the project shows whether the membership is active, and the member manages it in Stripe's billing portal.
+
+**Prerequisites:**
+
+- Keys and a webhook with the subscription events ([Before you start](#before-you-start)).
+- A sign-in that `fliplet-payments` recognizes: a data source login whose data source validates users by email, or SAML2. Google, Microsoft, Apple and other OAuth sign-ins don't count.
+- The billing portal turned on in Stripe's settings.
+
+**Steps:**
+
+1. Create or find the member's Stripe customer when the screen loads, so the Subscribe click only opens checkout:
+
+   ```js
+   var memberCustomer = null;
+
+   Fliplet.Payments.Customers.create({}).then(function (customer) {
+     memberCustomer = customer; // the Stripe customer for the signed-in member
+     document.querySelector('#subscribe').disabled = false;
+   }).catch(function (error) {
+     // 401 when nobody is signed in with a login fliplet-payments recognizes
+     console.error('Could not load the member:', Fliplet.parseError(error));
+   });
+   ```
+
+2. Subscribe from a button click:
+
+   ```js
+   document.querySelector('#subscribe').addEventListener('click', function () {
+     Fliplet.Payments.Checkout.create({
+       mode: 'subscription',
+       customer: memberCustomer.id,
+       line_items: [{
+         quantity: 1,
+         price_data: {
+           currency: 'usd',
+           unit_amount: 1500, // $15.00 a month
+           recurring: { interval: 'month' },
+           product_data: { name: 'Monthly membership' }
+         }
+       }]
+       // With a catalog, use a recurring Price ID instead of price_data:
+       // line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }]
+     }).then(function () {
+       showMessage('Welcome! Your membership is active.');
+     }).catch(handleCheckoutError);
+   });
+   ```
+
+3. Check whether the membership is active from the subscription events:
+
+   ```js
+   // Stripe can deliver events out of order, so the last one received isn't
+   // always the newest. A canceled subscription can't come back, so a late
+   // event never revives one.
+   var ENDED = ['canceled', 'incomplete_expired'];
+
+   function isMembershipActive() {
+     // One request for all events: pages aren't ordered, so a cancellation
+     // could fall on a page you didn't read.
+     return Fliplet.Payments.Customers.getLogs({ limit: 1000 }).then(function (logs) {
+       var subscriptions = {}; // the latest known state of each subscription, by ID
+
+       logs
+         .filter(function (log) { return /^customer\.subscription\./.test(log.data.type); })
+         .sort(function (a, b) { return new Date(a.createdAt) - new Date(b.createdAt); })
+         .forEach(function (log) {
+           var subscription = log.data.object;
+           var known = subscriptions[subscription.id];
+
+           if (!known || ENDED.indexOf(known.status) === -1) {
+             subscriptions[subscription.id] = subscription;
+           }
+         });
+
+       return Object.keys(subscriptions).some(function (id) {
+         return ['active', 'trialing'].indexOf(subscriptions[id].status) !== -1;
+       });
+     });
+   }
+   ```
+
+   `getLogs()` returns events for the signed-in member only, with no guaranteed order. A status that changes back and forth, such as `active` and `past_due`, can show the older value until the next event arrives.
+
+4. Let members manage or cancel the subscription:
+
+   ```js
+   document.querySelector('#manage').addEventListener('click', function () {
+     Fliplet.Payments.Customers.openBillingPortal().then(function () {
+       // The member has returned from Stripe's billing portal
+     });
+   });
+   ```
+
+**Verification:** the subscription appears under the customer in Stripe, and `isMembershipActive()` resolves with `true` once the `customer.subscription.created` event arrives.
+
+**Common pitfalls:**
+
+- `Customers.create()` rejects with a 401: the member isn't signed in with a login `fliplet-payments` recognizes. A Studio account doesn't count.
+- `isMembershipActive()` stays `false`: the webhook endpoint is missing the subscription events.
+- The billing portal fails to open: its settings haven't been saved in Stripe.
+
+## API reference
+
+### `Configuration.exists()`
+
+Resolves with `true` when payments are configured, otherwise `false`. It reads the project's `hasPayments` setting, which is set on the Studio project when keys are saved, so a published project sees it after you republish. Makes no request.
+
+### `Configuration.update(options)`
+
+Saves the project's Stripe keys. Requires a Studio session for a user of the project's organization.
+
+- `provider` (String, required): `'stripe'`
+- `providerPublicKey` (String, required): Stripe publishable key
+- `providerPrivateKey` (String, required): Stripe secret key
+- `productsDataSourceId` (Number, optional): the data source `Products.get()` reads
+
+Resolves with `{ webhookUrl }`, the URL to add as a webhook endpoint in Stripe. Throws synchronously when `provider` or either key is missing. Fields you leave out keep their saved values.
+
+### `Configuration.updateSigningSecret(secret)`
+
+Saves the webhook endpoint's signing secret (`whsec_...`). Requires a Studio session for a user of the project's organization. Resolves with `undefined`.
+
+### `Products.get()`
+
+Resolves with an array of the products data source's rows, as plain objects of column values (for example `{ Name: 'Monthly membership', Price: 15, 'Price ID': 'price_1Q2w...' }`). Rejects when no products data source is configured.
+
+### `Checkout.create(options)`
+
+Creates a Stripe Checkout Session and opens Stripe's hosted checkout. Call it from a click handler, with no slow work before it.
+
+- Accepts any [Checkout Session option](https://docs.stripe.com/api/checkout/sessions/create) except `success_url` and `cancel_url`, which Fliplet sets.
+- `client_reference_id` (String): the order row's ID, for [payment recording](#recording-payments-on-a-data-source-row).
+- `flPurchaseToken` (String): the row's secret reference, for [proving ownership](#proving-the-buyer-owns-the-row). Not sent to Stripe.
+
+Resolves with `{ id, currency, customer, customer_details, customer_email }` when checkout completes. Rejects as described in [Handling the result](#handling-the-result). No sign-in is required.
+
+### `Customers.create(options)`
+
+Creates or finds the Stripe customer for the end user signed in to the project, by their email. Any `email` you pass is ignored. `name` (String, optional) is used when creating a new customer. Resolves with the Stripe customer object, including `id`.
+
+Requires an end user signed in with a login `fliplet-payments` recognizes:
+
+- a data source login for this project, its organization or another project in it, when that data source validates users by email;
+- SAML2 for this project or another project in its organization.
+
+Google, Microsoft, Apple and other OAuth sign-ins, and Studio accounts, don't count. Otherwise it rejects with `401` ("Please sign in to manage billing"). For a guest checkout, pass `customer_email` to `Checkout.create()` instead.
+
+### `Customers.getLogs(options)`
+
+Resolves with the stored Stripe webhook events for the signed-in end user's Stripe customer. Requires the same sign-in as `Customers.create()`. Resolves with `[]` when that user has no Stripe customer yet.
+
+- `limit` (Number, default 100)
+- `offset` (Number, default 0)
+- `where.type` (String, optional): one Stripe event type, such as `customer.subscription.updated`
+
+Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results have no guaranteed order, and Stripe can deliver events out of order, so `createdAt` is when Fliplet received the event, not when it happened. Only events your webhook endpoint subscribes to are stored. See the [membership example](#a-monthly-membership-for-signed-in-members) for working out a subscription's state.
 
 ```js
 Fliplet.Payments.Customers.getLogs({
-  customer: 'cus_abcdefg123456'
-}).then(function (logs) {
-  // Use logs here
-});
-```
-
-This is the full list of supported input parameters:
-
-- `customer` (String)
-- `limit` (Number, defaults to 100)
-- `offset` (Number, defaults to 0)
-- `where` (Query object)
-
-```js
-return Fliplet.Payments.Customers.getLogs({
-  customer: 'cus_abcdefg123456',
   limit: 30,
-  offset: 0,
-  where: {
-    type: 'payment_intent.created'
-  }
+  where: { type: 'customer.subscription.updated' }
 }).then(function (logs) {
-
+  logs.sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
+  logs.forEach(function (log) {
+    console.log(log.createdAt, log.data.object.status); // the subscription's status at that event
+  });
 });
 ```
 
----
+### `Customers.openBillingPortal()`
 
-### Open the customer billing portal on Stripe
+Opens Stripe's billing portal for the signed-in end user's Stripe customer. Requires the same sign-in as `Customers.create()`, a Stripe customer created first with `Customers.create()`, and portal settings saved in Stripe. Resolves when the user returns to the project.
 
-Use the `openBillingPortal` JS API to redirect the user to the customer billing portal on Stripe. The promise will resolve once the user has returned to the app.
+## Troubleshooting
 
-```js
-Fliplet.Payments.Customers.openBillingPortal({
-  customer: 'cus_abcdefg123456'
-});
-```
-
----
+| Symptom | Cause | Fix |
+|---|---|---|
+| Checkout rejects with a Stripe message such as "Received unknown parameter" | Your Stripe account's API version doesn't accept that option | Check the option in the [Stripe API reference](https://docs.stripe.com/api/checkout/sessions/create) for your account's version, or leave it out |
+| Checkout rejects with a `403` | The row named by `client_reference_id` isn't the buyer's, or `flPurchaseToken` is missing or wrong | Send the row's own `ownershipTokenColumn` value as `flPurchaseToken` |
+| Checkout rejects with "Payments have not been configured for this app" | No keys are saved for this project, for example in a copied project | Save keys with `Configuration.update()` |
+| `Customers.create()`, `getLogs()` or `openBillingPortal()` rejects with a `401` | Nobody is signed in with a login `fliplet-payments` recognizes | Use a data source login that validates by email, or SAML2, or use `customer_email` for guests |
+| The checkout window doesn't open and the promise rejects with `paymentIncomplete` | The browser blocked the pop-up because checkout didn't start straight from a click | Do slow work before the click, so the handler only calls `Checkout.create()` |
+| The order row stays unpaid | Payment recording refused the payment | Read the `app.billing.notRecorded` entry in the project's audit log |
+| Stripe shows failed webhook deliveries | The saved signing secret is from another endpoint or mode | Save the signing secret of this endpoint with `Configuration.updateSigningSecret()` |
 
 [Back to API documentation](../API-Documentation)
 {: .buttons}
