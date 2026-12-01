@@ -593,7 +593,10 @@ The same code runs in test and live mode, because your keys never appear in it. 
      var email = document.querySelector('#email').value.trim();
      var reference = crypto.randomUUID(); // the buyer's secret, at least 16 characters
 
-     Fliplet.DataSources.connectByName('Orders').then(function (orders) {
+     // offline: false, so the order is saved on the server before Pay is
+     // enabled. A queued offline insert has a temporary id that checkout
+     // can't record a payment against.
+     Fliplet.DataSources.connectByName('Orders', { offline: false }).then(function (orders) {
        return orders.insert({
          'Order Reference': reference,
          'Attendee Name': document.querySelector('#name').value,
@@ -601,11 +604,14 @@ The same code runs in test and live mode, because your keys never appear in it. 
          'Ticket': ticket,
          'Total Cents': priceFor(ticket),
          'Payment Status': 'Unpaid' // the insert rule requires it
-       });
+       }, { offline: false });
      }).then(function (row) {
        // Buyers can't read orders, so the reply has the row's id but not its data.
        pendingOrder = { id: row.id, reference: reference, ticket: ticket, email: email };
        document.querySelector('#pay').disabled = false;
+     }).catch(function (error) {
+       console.error('Could not save the order:', Fliplet.parseError(error));
+       showMessage('We couldn\'t save your order. Check your connection and try again.');
      });
    });
    ```
