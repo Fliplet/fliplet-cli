@@ -6,7 +6,7 @@ tags: [js-api, payments]
 v3_relevant: true
 deprecated: false
 category: commerce
-capabilities: [payments, stripe, checkout, one-off payment, subscription, membership, ticket sales, order, cart, donation, invoice, payment recording]
+capabilities: [payments, stripe, checkout, one-off payment, subscription, membership, ticket sales, ecommerce, order, cart, donation, invoice, billing portal, webhook, payment recording]
 notes: "Price any amount with price_data, no Stripe products needed. Never put a Stripe secret key in project code, project settings, a data source or an App Action."
 ---
 
@@ -229,29 +229,29 @@ The webhook is what lets Fliplet [record payments on a row](#recording-payments-
 2. Paste the `webhookUrl` from the previous step into **Endpoint URL**.
 3. Select the events you need:
 
-| Events | Needed for |
-|---|---|
-| `checkout.session.completed` and `checkout.session.async_payment_succeeded` | Recording payments on a row. `async_payment_succeeded` is the settlement of a delayed payment method, which can arrive minutes or days later |
-| `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | Following subscriptions through `Customers.getLogs()` |
+   | Events | Needed for |
+   |---|---|
+   | `checkout.session.completed` and `checkout.session.async_payment_succeeded` | Recording payments on a row. `async_payment_succeeded` is the settlement of a delayed payment method, which can arrive minutes or days later |
+   | `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | Following subscriptions through `Customers.getLogs()` |
 
-Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment.
+   Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment.
 
-Fliplet does not act on `checkout.session.async_payment_failed`. If a delayed payment method fails after the payment was recorded, Fliplet does not change the row back, so check Stripe before offering methods such as SEPA Direct Debit.
-
-![Stripe webhook](../assets/img/stripe-webhook.png)
+   ![Stripe webhook](../assets/img/stripe-webhook.png)
 
 4. Save the endpoint and copy its **Signing secret**:
 
-![Stripe signing secret](../assets/img/stripe-secret.png)
+   ![Stripe signing secret](../assets/img/stripe-secret.png)
 
 5. Save the signing secret, signed in to Studio:
 
-```js
-// Run once, signed in to Studio.
-Fliplet.Payments.Configuration.updateSigningSecret('whsec_...').then(function () {
-  // Stripe's webhook deliveries can now be verified.
-});
-```
+   ```js
+   // Run once, signed in to Studio.
+   Fliplet.Payments.Configuration.updateSigningSecret('whsec_...').then(function () {
+     // Stripe's webhook deliveries can now be verified.
+   });
+   ```
+
+Fliplet does not act on `checkout.session.async_payment_failed`. If a delayed payment method fails after the payment was recorded, Fliplet does not change the row back, so check Stripe before offering methods such as SEPA Direct Debit.
 
 ## Quick start: a one-off checkout
 
@@ -475,6 +475,11 @@ Common `reason` values and their fixes:
 - `session carries no valid server-issued fulfilment binding`: the checkout did not come from `Checkout.create()` for this row, or `dataSourceId` changed without republishing.
 - `Stripe's webhook signature could not be verified; most often the saved signing secret belongs to another endpoint or mode`: save the signing secret of this endpoint, in the same mode as your keys.
 - `the webhook signing secret has not been saved for this project`: save it with `Configuration.updateSigningSecret()`.
+- `the Stripe keys have not been saved for this project`: save them with `Configuration.update()`.
+- `no such entry in the configured data source`: the row named by `client_reference_id` was deleted, or belongs to another data source.
+- `data source belongs to another app`: point `dataSourceId` at a data source of the project you edit in Studio.
+- `fulfilment is configured without expectedCurrency and minimumAmountTotal`: add both to `paymentFulfilment`.
+- `session mode cannot collect a payment`: `mode: 'setup'` saves a card and is never recorded.
 
 Fliplet logs nothing for a payment the row had already recorded, such as a Stripe redelivery.
 
@@ -513,7 +518,8 @@ The same code runs in test and live mode, because your keys never appear in it. 
 2. In Stripe's live mode, add a webhook endpoint with the same Fliplet URL and the same events. Live mode has its own endpoints.
 3. Save the live endpoint's signing secret with `Configuration.updateSigningSecret()`. Until you do, live deliveries fail and Stripe retries them, so payments made in between are recorded once the secret is saved, as long as Stripe is still retrying.
 4. For a catalog, update the products data source with the live Price IDs. Test and live Price IDs are different values for the same product.
-5. Repeat in live mode any Stripe setup you made in test mode, such as Prices, promo codes, Stripe Tax and billing portal settings.
+5. Turn off the test-mode endpoint in Stripe (Developers > Webhooks, in test mode, then the endpoint > Disable). It points at the same Fliplet URL, so once the live signing secret is saved its deliveries fail and show up as signature errors in the audit log.
+6. Repeat in live mode any Stripe setup you made in test mode, such as Prices, promo codes, Stripe Tax and billing portal settings.
 
 `paymentFulfilment` doesn't change.
 
@@ -706,8 +712,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
    // event never revives one.
    var ENDED = ['canceled', 'incomplete_expired'];
 
-   // Pages aren't ordered, so read every page: a cancellation could be
-   // on any of them.
+   // Read every page: a cancellation could be on any of them.
    function getAllEvents(offset, collected) {
      return Fliplet.Payments.Customers.getLogs({ limit: 1000, offset: offset }).then(function (page) {
        var events = collected.concat(page);
@@ -722,8 +727,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
 
        logs
          .filter(function (log) { return /^customer\.subscription\./.test(log.data.type); })
-         .sort(function (a, b) { return new Date(a.createdAt) - new Date(b.createdAt); })
-         .forEach(function (log) {
+         .forEach(function (log) { // oldest received first
            var subscription = log.data.object;
            var known = subscriptions[subscription.id];
 
@@ -739,7 +743,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
    }
    ```
 
-   `getLogs()` returns events for the signed-in member only, with no guaranteed order. A status that changes back and forth, such as `active` and `past_due`, can show the older value until the next event arrives.
+   `getLogs()` returns events for the signed-in member only, oldest received first. A status that changes back and forth, such as `active` and `past_due`, can show the older value until the next event arrives.
 
 4. Let members manage or cancel the subscription:
 
@@ -813,7 +817,7 @@ Resolves with the stored Stripe webhook events for the signed-in end user's Stri
 - `offset` (Number, default 0)
 - `where.type` (String, optional): one Stripe event type, such as `customer.subscription.updated`
 
-Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results have no guaranteed order, and Stripe can deliver events out of order, so `createdAt` is when Fliplet received the event, not when it happened. Only events your webhook endpoint subscribes to are stored. See the [membership example](#a-monthly-membership-for-signed-in-members) for working out a subscription's state.
+Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results come oldest received first. Stripe can deliver events out of order, so that isn't always the order they happened, and `createdAt` is when Fliplet received the event. Only events your webhook endpoint subscribes to are stored. See the [membership example](#a-monthly-membership-for-signed-in-members) for working out a subscription's state.
 
 ```js
 Fliplet.Payments.Customers.getLogs({
