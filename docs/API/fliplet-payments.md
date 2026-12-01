@@ -706,10 +706,18 @@ The same code runs in test and live mode, because your keys never appear in it. 
    // event never revives one.
    var ENDED = ['canceled', 'incomplete_expired'];
 
+   // Pages aren't ordered, so read every page: a cancellation could be
+   // on any of them.
+   function getAllEvents(offset, collected) {
+     return Fliplet.Payments.Customers.getLogs({ limit: 1000, offset: offset }).then(function (page) {
+       var events = collected.concat(page);
+
+       return page.length < 1000 ? events : getAllEvents(offset + 1000, events);
+     });
+   }
+
    function isMembershipActive() {
-     // One request for all events: pages aren't ordered, so a cancellation
-     // could fall on a page you didn't read.
-     return Fliplet.Payments.Customers.getLogs({ limit: 1000 }).then(function (logs) {
+     return getAllEvents(0, []).then(function (logs) {
        var subscriptions = {}; // the latest known state of each subscription, by ID
 
        logs
