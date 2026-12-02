@@ -1,6 +1,6 @@
 ---
 title: Fliplet.Payments
-description: "Take Stripe payments in Fliplet projects: orders your project prices, catalogs and subscriptions, through Stripe Checkout, recorded by webhook."
+description: "Take Stripe payments in Fliplet projects: prices your project works out, catalogs and subscriptions, through Stripe Checkout, recorded by webhook."
 type: api-reference
 tags: [js-api, payments]
 v3_relevant: true
@@ -31,9 +31,9 @@ Dependency name: `fliplet-payments`
 
 Every scenario below uses the same call, `Fliplet.Payments.Checkout.create()`. Fliplet passes your options to Stripe's [Checkout Session create](https://docs.stripe.com/api/checkout/sessions/create) API, so anything Stripe's hosted checkout supports works here. Call it from a click handler, as in the [quick start](#quick-start-a-one-off-checkout).
 
-### One-off order your project prices
+### A price your project works out
 
-Bookings, registrations, carts with add-ons. **Recorded on a row:** yes. Fliplet checks the currency and a minimum amount, not each order's exact total.
+Such as a cart or a booking. **Recorded on a row:** yes. Fliplet checks the currency and a minimum amount, not each order's exact total.
 
 ```js
 Fliplet.Payments.Checkout.create({
@@ -412,7 +412,7 @@ The check passes in one of two ways:
 - **Access rules.** The buyer is signed in and the data source's rules let them update that row.
 - **A per-row secret.** Name a column with `ownershipTokenColumn` and send its value as `flPurchaseToken`. Use this for guests, and also for signed-in buyers when your rules don't grant them updates.
 
-Generate the secret when you create the row, with `crypto.getRandomValues()` as in the [event registration example](#an-event-registration-priced-by-the-project). Avoid `crypto.randomUUID()`: older native-app WebViews and pages not served over HTTPS don't have it. The secret must be at least 16 characters (16 bytes). A shorter or blank value authorizes nothing. Fliplet removes `flPurchaseToken` before calling Stripe, so the secret never reaches a third party.
+Generate the secret when you create the row, with `crypto.getRandomValues()` as in the [event registration example](#an-event-registration). Avoid `crypto.randomUUID()`: older native-app WebViews and pages not served over HTTPS don't have it. The secret must be at least 16 characters (16 bytes). A shorter or blank value authorizes nothing. Fliplet removes `flPurchaseToken` before calling Stripe, so the secret never reaches a third party.
 
 If neither check passes, checkout is refused with a `403` and the buyer never reaches Stripe.
 
@@ -526,7 +526,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
 
 ## Worked examples
 
-### An event registration priced by the project
+### An event registration
 
 **Goal:** guests register for an event, the project works out the price, and each paid order is marked `Paid` even if the buyer closes the browser.
 
