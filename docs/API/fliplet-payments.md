@@ -161,7 +161,7 @@ Fliplet.Payments.Checkout.create({
 - Stripe's embedded or custom checkout (`ui_mode`). Only the hosted checkout page works.
 - Your own `success_url` or `cancel_url`. Fliplet sets both and brings the buyer back through the checkout window.
 - Refunds from the project. Refund in the Stripe Dashboard. Fliplet does not change the row back.
-- Sending a Stripe invoice that the customer pays later. To collect later, save the order unpaid and send the buyer a link to a screen that opens checkout for that row.
+- Sending a Stripe invoice that the customer pays later. To collect later, save the order unpaid and send the buyer a link to a screen that opens checkout for that row. The link must carry the order's ID and its [secret reference](#proving-the-buyer-owns-the-row), and the screen sends them as `client_reference_id` and `flPurchaseToken`. A guest can't read orders, so the screen can't look the reference up, and without it checkout is refused with a `403`.
 - Charging a saved card later, without the buyer present.
 - App Store or Google Play in-app purchases.
 
@@ -251,7 +251,7 @@ The webhook is what lets Fliplet [record payments on a row](#recording-payments-
    });
    ```
 
-Fliplet does not act on `checkout.session.async_payment_failed`. If a delayed payment method fails after the payment was recorded, Fliplet does not change the row back, so check Stripe before offering methods such as SEPA Direct Debit.
+Fliplet does not act on `checkout.session.async_payment_failed`. When a delayed payment method such as SEPA Direct Debit fails, the row stays unpaid. A payment that settles and is later disputed or refunded is not changed back.
 
 ## Quick start: a one-off checkout
 
@@ -412,11 +412,11 @@ The check passes in one of two ways:
 - **Access rules.** The buyer is signed in and the data source's rules let them update that row.
 - **A per-row secret.** Name a column with `ownershipTokenColumn` and send its value as `flPurchaseToken`. Use this for guests, and also for signed-in buyers when your rules don't grant them updates.
 
-Generate the secret when you create the row, for example with `crypto.randomUUID()`. It must be at least 16 characters (16 bytes). A shorter or blank value authorizes nothing. Fliplet removes `flPurchaseToken` before calling Stripe, so the secret never reaches a third party.
+Generate the secret when you create the row, with `crypto.getRandomValues()` as in the [event registration example](#an-event-registration-priced-by-the-project). Avoid `crypto.randomUUID()`: older native-app WebViews and pages not served over HTTPS don't have it. The secret must be at least 16 characters (16 bytes). A shorter or blank value authorizes nothing. Fliplet removes `flPurchaseToken` before calling Stripe, so the secret never reaches a third party.
 
 If neither check passes, checkout is refused with a `403` and the buyer never reaches Stripe.
 
-<p class="warning">Saving <code>paymentFulfilment</code> turns on this check for checkouts in Studio preview and in the published project at once, before any republish. If the project's screens don't send <code>flPurchaseToken</code> yet and its rules don't grant buyers an update, every checkout starts failing. Ship the token first, then turn on recording.</p>
+<p class="warning">Saving <code>paymentFulfilment</code> turns on this check in Studio preview and in the published project at once, before any republish. It applies to every checkout that sends a numeric <code>client_reference_id</code>. If the project's screens don't send <code>flPurchaseToken</code> yet and its rules don't grant buyers an update, those checkouts start failing. A numeric <code>client_reference_id</code> that isn't a row of the orders data source is refused with a <code>403</code> too, so a project that already sends something else there, such as a member ID, breaks as soon as the setting is saved. Ship the token first, then turn on recording.</p>
 
 ### Saving the setting
 
@@ -588,10 +588,18 @@ The same code runs in test and live mode, because your keys never appear in it. 
    ```js
    var pendingOrder = null; // { id, reference, ticket, email }
 
+   // 16 random bytes as 32 hex characters. crypto.getRandomValues works in
+   // every WebView; crypto.randomUUID is missing on older ones.
+   function newReference() {
+     return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) {
+       return ('0' + byte.toString(16)).slice(-2);
+     }).join('');
+   }
+
    document.querySelector('#review').addEventListener('click', function () {
      var ticket = document.querySelector('#ticket').value; // 'full', 'singleDay' or 'workshop'
      var email = document.querySelector('#email').value.trim();
-     var reference = crypto.randomUUID(); // the buyer's secret, at least 16 characters
+     var reference = newReference(); // the buyer's secret
 
      // offline: false, so the order is saved on the server before Pay is
      // enabled. A queued offline insert has a temporary id that checkout
