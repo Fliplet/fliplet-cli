@@ -265,7 +265,7 @@ async function execute(context) {
 - **100 KB limit.** If the app's underscore settings exceed 100 KB in total (serialized as JSON), **every** server action of that app fails with the error `Private app settings exceed the 100 KB limit for server actions` until the settings are reduced.
 - **Read defensively.** Start with `const settings = context.settings || {};` and handle a missing value — the setting may not be configured yet.
 
-<p class="warning"><strong>Never let a setting value leave the action.</strong> Never return it, never log it (<code>console.*</code>), never put it in a thrown or returned error message, and never put it in a URL or query string — send it in a request header or body instead. Return values and error messages are stored in the app action logs and returned to the caller of <code>runWithResult()</code>; console output and the URL of every <code>fetch</code> or XHR request are captured in the server runner logs. A provider that only accepts its key in the URL query string must be called with <a href="#flipletappv3actionsrequest-server-actions-only"><code>Fliplet.App.V3.Actions.request()</code></a>, which is the one request the runner does not log.</p>
+<p class="warning"><strong>Never let a setting value leave the action.</strong> Never return it, never log it (<code>console.*</code>), never put it in a thrown or returned error message, and never put it in a URL or query string — send it in a request header or body instead. The caller of <code>runWithResult()</code> can receive return values and errors even when an <a href="#control-what-the-audit-log-stores">audit policy</a> protects the stored log. Console output and fetch or XHR URLs can appear in server runner logs. A provider that only accepts its key in the URL query string must be called with <a href="#flipletappv3actionsrequest-server-actions-only"><code>Fliplet.App.V3.Actions.request()</code></a>, which keeps the request out of the runner logs.</p>
 
 <p class="warning">Call third-party provider APIs from a server action with <a href="#flipletappv3actionsrequest-server-actions-only"><code>Fliplet.App.V3.Actions.request()</code></a>, not <code>fetch</code>. Both reach the provider, but only <code>request()</code> refuses private network addresses, caps the timeout, response size and redirects, and keeps the URL, headers and body out of the server runner logs. The URL of every <code>fetch</code> is captured in those logs.</p>
 
@@ -815,6 +815,7 @@ Use `Fliplet.App.V3.Actions.create()` to create a V3 action. This always creates
 | `dependencies` | Array | No | `[]` | Array of Fliplet package names (strings) or external URLs (strings) |
 | `frequency` | String | No | `null` | Cron expression for scheduled execution (e.g., `"0 5 * * *"`) |
 | `timezone` | String | No | `null` | IANA timezone name (e.g., `"America/New_York"`). See [full list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) |
+| `auditPolicy` | Object | No | — | Controls which payload and result values go into audit logs for server runs. See [Control what the audit log stores](#control-what-the-audit-log-stores). |
 
 ### Return value
 
@@ -1105,7 +1106,7 @@ Returns a Promise resolving to:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `actions` | Array | Array of action objects |
+| `actions` | Array | Action objects without saved audit policies. Use `getById()` to read the development policy. |
 | `pagination` | Object | Pagination metadata |
 | `pagination.total` | Number | Total number of actions |
 | `pagination.hasMore` | Boolean | Whether more actions exist beyond the current page |
@@ -1130,7 +1131,7 @@ console.log('Has more:', result.pagination.hasMore);
 
 ### Action object structure
 
-Every API method that returns an action uses this structure for the action object itself. The methods differ only in how the object is wrapped: `getById`, `create`, and `update` resolve to the action object **directly**; `get` returns it inside the `actions` array; `publish` returns it under an `action` property.
+`getById`, `create`, and `update` resolve to the action object directly. `publish` returns the live action under an `action` property. `get` returns action objects in the `actions` array without `auditPolicy`.
 
 ```json
 {
@@ -1142,6 +1143,7 @@ Every API method that returns an action uses this structure for the action objec
   "active": true,
   "environment": "server",
   "actionVersion": "v3",
+  "auditPolicy": null,
   "triggers": [{"trigger": "manual"}],
   "dependencies": ["fliplet-datasources"],
   "assets": [
@@ -1169,6 +1171,7 @@ Every API method that returns an action uses this structure for the action objec
 | `active` | Boolean | Whether the action is enabled |
 | `environment` | String | `"server"`, `"client"`, or `"any"` |
 | `actionVersion` | String | Always `"v3"` for V3 actions |
+| `auditPolicy` | Object or null | Saved server audit policy for this action version, or `null` when no policy is set. Older APIs may omit this field. |
 | `triggers` | Array | Array of trigger configuration objects |
 | `dependencies` | Array | Array of dependency package names or URLs as provided during creation |
 | `assets` | Array | Resolved asset URLs for each dependency (read-only, populated by the system). Each asset has `name` (String), `url` (String), and `path` (String) |
@@ -1180,7 +1183,7 @@ Every API method that returns an action uses this structure for the action objec
 
 ## Get a single action
 
-Use `Fliplet.App.V3.Actions.getById()` to retrieve a single V3 action by its ID.
+Use `Fliplet.App.V3.Actions.getById()` to retrieve a single development V3 action by its ID.
 
 - **Parameters:** `id` (Number) — The action ID
 - **Returns:** Promise resolving to the **action object** directly (not wrapped in `{ action }`)
@@ -1194,7 +1197,7 @@ console.log(result.active); // true
 
 ## Update an action
 
-Use `Fliplet.App.V3.Actions.update()` to update any property of the **master** action. You can update `name`, `code`, `description`, `active`, `environment`, `triggers`, `dependencies`, `frequency`, and `timezone`. Include only the properties you want to change — omitted properties remain unchanged. Pass `description: null` (or an empty string) to clear an existing description.
+Use `Fliplet.App.V3.Actions.update()` to update any property of the **master** action. You can update `name`, `code`, `description`, `active`, `environment`, `triggers`, `dependencies`, `frequency`, `timezone`, and `auditPolicy`. Include only the properties you want to change. Pass `description: null` (or an empty string) to clear an existing description.
 
 - **Parameters:**
   - `id` (Number) — The action ID (must be the master action, not the production version)
@@ -1216,6 +1219,52 @@ var result = await Fliplet.App.V3.Actions.update(12345, {
 });
 // result — the updated action object (returned directly, not wrapped)
 // If this action is published, you must call publish() again to push the changes to production
+```
+
+## Control what the audit log stores
+
+Set `auditPolicy` to control what Fliplet writes to future audit logs for a V3 action's manual, scheduled and event-triggered **server** runs. This includes `any` actions when they run on the server. The action receives the full `context.payload`, and callers using `runWithResult()` receive the full result. Actions without a policy keep their existing logging. The policy applies to the action log. A separate log record that triggered the action, for example, keeps its own data.
+
+### Configure the policy
+
+Before creating or updating an action with a policy, call the list endpoint on the target API, `GET /v3/apps/:appId/actions?limit=1`. Proceed only when the response contains top-level `auditPolicySupported: true`. This avoids silently relying on a policy the API does not support.
+
+Pass an `auditPolicy` object to `create()` or `update()`. Each update that includes a policy object replaces the saved policy, so include both sides if you want to keep rules on both payload and result. A missing side or an empty rule object leaves that side eligible for logging. Paths in `payload` start at `context.payload`. Paths in `result` start at the value returned by `execute()`, inside the server response's `data` field.
+
+| Rule | What the audit log stores |
+|------|---------------------------|
+| `allow` | Keeps only the listed leaf values. With no allowlist, all values are eligible. An empty allowlist keeps no original values. |
+| `omit` | Removes the value and any data inside it. |
+| `redact` | Replaces the value and any data inside it with `[REDACTED]`. |
+
+At the same path, omission takes priority over redaction, then allow. An omitted or redacted parent hides its children. A redaction can appear for a matched field outside the allowlist. A path that matches no value adds no field.
+
+Use exact normalized JSONPath. For example, `$['items'][1]['email']` selects the second item's email. Array indexes start at zero and refer to fixed positions. Use the path to the entire array if positions vary and you need to omit or mask all its values. When filtering an array leaves a gap before a retained item, the log uses `null` in that position. Use `$` for the whole payload or result. For example, `{ "omit": ["$"] }` drops that entire side, and `{ "redact": ["$"] }` masks it.
+
+```js
+const capability = await Fliplet.API.request('v3/apps/67890/actions?limit=1');
+if (capability.auditPolicySupported !== true) {
+  throw new Error('This API does not support V3 action audit policies');
+}
+
+await Fliplet.App.V3.Actions.update(12345, {
+  auditPolicy: {
+    payload: { allow: ["$['accountId']"] },
+    result: { redact: ["$['recoveryCode']"] }
+  }
+});
+```
+
+For that policy, the audit record can contain `data.payload.accountId`, and a returned `recoveryCode` appears as `[REDACTED]` in `data.result.data`. The caller still receives the original recovery code.
+
+### Verify or clear the saved policy
+
+Read `(await Fliplet.App.V3.Actions.getById(12345)).auditPolicy` to verify the saved development policy. A schedule can run in development, so save its policy before enabling it. When publishing to a live app, inspect `(await Fliplet.App.V3.Actions.publish(12345)).action.auditPolicy` to verify the live copy. To verify actual audit output, use a run you are authorized to make and pass fictional values, then inspect `getLogs()` for that run.
+
+Leave `auditPolicy` out of an update to preserve it. To clear it and restore default audit logging for future runs, use the following update on a supported API and republish if the live action should also change.
+
+```js
+await Fliplet.App.V3.Actions.update(12345, { auditPolicy: null });
 ```
 
 ## Temporarily deactivate an action
@@ -1441,7 +1490,7 @@ POST /v3/apps/:appId/actions/:actionId/versions/:versionId/restore
 The restore:
 
 - Takes a `pre-restore` snapshot of the current configuration first, so the restore can itself be undone.
-- Restores every field from the snapshot **except** `masterTaskId` and `productionTaskId` (those describe the action's identity and publish state, not its config).
+- Preserves the action's current identity, publish state, and `auditPolicy`. Clear the audit policy with an explicit action update.
 - Re-applies the master's schedule if the restored configuration has a `frequency` and is `active`, even before publication. Restoring does not update an existing production copy; inspect both copies before restoring scheduled work.
 - Writes an `appAction.v3.restore` audit log carrying both `restoredFromVersionId` and `preRestoreVersionId`.
 
@@ -1508,14 +1557,16 @@ The `data` object contains:
 
 | Field | Type | Present | Description |
 |-------|------|---------|-------------|
-| `mode` | String | Always | `"scheduled"` for schedule-triggered runs, `"on-demand"` for manual/log/analytics-triggered runs |
+| `mode` | String | Always | `"scheduled"` for runs dispatched by the scheduler or server event worker, `"on-demand"` for manual runs |
 | `runOn` | String | Always | `"server"` or `"client"` |
 | `taskId` | Number | Always | The action ID that was executed |
-| `payload` | Object | Always | The payload that was passed to the action. Empty `{}` for scheduled actions. For log triggers, contains the `{ trigger, log }` object. |
+| `payload` | JSON value | When recorded | The logged payload. An audit policy can filter fields, omit the entire payload, or replace it with `[REDACTED]`. Some scheduled runs have no stored payload. |
 | `duration` | Number | Always | Execution time in milliseconds |
 | `actionVersion` | String | Always | Always `"v3"` |
-| `result` | Object | When the server returns a result | The server execution result, including for scheduled runs. On success: `{ data: <return value of execute()>, success: true }`. |
-| `error` | Object | On failure only | Error details: `{ name: "ErrorType", message: "description", stack: "..." }` |
+| `result` | Object | When a result is available | The logged server result, including for scheduled runs. On success it contains `success: true` and may contain a filtered or redacted `data` value. If the policy omits the entire result value, `success` remains and `data` is absent. |
+| `error` | Object | On failure only | Error details. Runs with an audit policy store safe error details and exclude raw error text and stacks, including in nested result errors. |
+
+For a run with an audit policy, a failure records safe outcome and error details even when the action returns a failure object. The payload policy applies if Fliplet confirms which action version ran. If a timeout prevents that confirmation, Fliplet omits the payload. Result values are omitted when unavailable. If Fliplet cannot safely apply the policy, it omits the affected value.
 
 ### Example: successful on-demand log entry
 
@@ -1560,7 +1611,7 @@ The `data` object contains:
 }
 ```
 
-Scheduled server execution logs include the returned result. Keep secrets out of return values as well as log messages.
+Scheduled server execution logs can include the returned result. The saved policy controls which values appear there.
 
 ### Example: failed action log entry
 
