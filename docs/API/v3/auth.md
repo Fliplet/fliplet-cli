@@ -11,7 +11,7 @@ deprecated: false
 
 Authentication in V3 apps uses the `Fliplet.Session` API to authenticate users against a Data Source. This page covers email/password login, session checks, logout, forgot-password, and protected route patterns specific to V3 single-page apps.
 
-For SAML2/SSO configuration, use the SAML2 tab in App Settings (not code). For email verification (passwordless), see the [Email Verification docs](../components/email-verification). For the full Session API reference, see [Session JS APIs](../fliplet-session).
+For SAML2/SSO configuration, use the SAML2 tab in App Settings (not code). For passwordless sign-in, one-time codes, magic links and email verification, use [sign in with email](../fliplet-session.md#sign-in-with-email). For the full Session API reference, see [Session JS APIs](../fliplet-session).
 
 ## Prerequisites
 
@@ -276,7 +276,7 @@ Add a `beforeEach` guard to the router in your boot template's `initVueApp()` fu
 // Inside initVueApp(), after creating the router:
 router.beforeEach(function(to, from, next) {
   // Define which routes are public (accessible without login)
-  var publicRoutes = ['/login', '/forgot-password', '/reset-password'];
+  var publicRoutes = ['/login', '/forgot-password'];
 
   if (publicRoutes.indexOf(to.path) !== -1) {
     return next(); // Public route — allow
@@ -311,14 +311,38 @@ routes: [
 
 ## Forgot Password
 
-Password reset uses the existing Data Source validation APIs. Code generation, storage, email delivery, and verification all happen server-side. The client orchestrates the UI steps.
+Password reset uses [sign in with email](../fliplet-session.md#sign-in-with-email). The user enters their email, Fliplet emails them a code, the code signs them in, and they choose a new password. The server generates, sends and checks the code.
 
-The flow uses three existing APIs:
-1. `dataSource.sendValidation()` — server generates a code, stores it, sends it via email
-2. `dataSource.validate()` — server verifies the code, marks the user as needing a password reset
-3. `Fliplet.Session.updateUserPassword()` — server updates the password
+**Never generate, send, store or compare sign-in, verification or reset codes in app code.** No random codes, no code columns, no codes sent with `Fliplet.Communicate`. Use sign in with email.
 
-**Do NOT build custom password reset logic.** These APIs handle code generation, expiry, and verification server-side. The client never sees the reset code.
+The flow is one screen with three steps:
+
+1. `Fliplet.Session.sendSignInEmail({ dataSourceId, email })` — the server emails a 6-character code.
+2. `Fliplet.Session.authorize({ passport: 'dataSource', dataSourceId, email, code })` — the server checks the code and signs the user in.
+3. `Fliplet.Session.updateUserPassword({ newPassword, passwordColumn })` — the server saves the new password and signs the user out, so they go back to the login screen.
+
+### Data source setup
+
+The users data source needs a `validation.email` block. Set `passwordColumn` to the password column, which `updateUserPassword` writes to, and `expire` to the minutes the code works for (24 hours if it is not set). Leave `domain` and `domains` unset: with them, "Forgot password?" for an unknown address on a listed domain creates a row.
+
+```json
+{
+  "validation": {
+    "email": {
+      "matchColumn": "Email",
+      "toColumn": "Email",
+      "passwordColumn": "Password",
+      "expire": 10,
+      "template": {
+        "subject": "Reset your password for {{appName}}",
+        "html": "<p>Your code to reset your password is <strong>{{code}}</strong>. It works for {{expireDescription}}.</p><p>Didn't ask to reset your password? You can ignore this email.</p>"
+      }
+    }
+  }
+}
+```
+
+For a password-only app, do not set `app.settings.signIn`, so the email carries the code only. A sign-in link would sign the user in on the login screen and skip the new-password step. See [when the email carries a link](../fliplet-session.md#when-the-email-carries-a-link).
 
 ### Forgot Password Screen (Vue SFC)
 
@@ -330,11 +354,11 @@ The flow uses three existing APIs:
 
       <!-- Step 1: Enter email -->
       <div v-if="step === 'email'">
-        <p>Enter your email address and we'll send you a verification code.</p>
+        <p>Enter your email address and we'll send you a code.</p>
         <form @submit.prevent="sendCode">
           <div class="form-group">
             <label for="reset-email">Email</label>
-            <input id="reset-email" v-model="email" type="email" required />
+            <input id="reset-email" v-model="email" type="email" required autocomplete="email" />
           </div>
           <p v-if="errorMessage" class="error-text">{{ errorMessage }}</p>
           <button type="submit" :disabled="isLoading">
@@ -344,35 +368,47 @@ The flow uses three existing APIs:
       </div>
 
       <!-- Step 2: Enter code -->
-      <div v-if="step === 'verify'">
-        <p>Enter the verification code sent to {{ email }}</p>
+      <div v-if="step === 'code'">
+        <p>We've sent an email to {{ email }}. Enter the code from it.</p>
         <form @submit.prevent="verifyCode">
           <div class="form-group">
-            <label for="code">Verification Code</label>
-            <input id="code" v-model="code" type="text" required />
+            <label for="code">Code</label>
+            <input
+              id="code"
+              v-model="code"
+              type="text"
+              required
+              inputmode="text"
+              autocapitalize="characters"
+              autocomplete="one-time-code"
+              spellcheck="false"
+            />
           </div>
           <p v-if="errorMessage" class="error-text">{{ errorMessage }}</p>
           <button type="submit" :disabled="isLoading">
-            {{ isLoading ? 'Verifying...' : 'Verify Code' }}
+            {{ isLoading ? 'Checking...' : 'Continue' }}
           </button>
         </form>
+        <p class="secondary-link">
+          <a href="#" @click.prevent="sendCode">Resend the email</a>
+        </p>
       </div>
 
       <!-- Step 3: New password -->
-      <div v-if="step === 'reset'">
+      <div v-if="step === 'password'">
         <p>Choose a new password.</p>
-        <form @submit.prevent="resetPassword">
+        <form @submit.prevent="savePassword">
           <div class="form-group">
             <label for="new-password">New Password</label>
-            <input id="new-password" v-model="newPassword" type="password" required minlength="8" />
+            <input id="new-password" v-model="newPassword" type="password" required minlength="8" autocomplete="new-password" />
           </div>
           <div class="form-group">
             <label for="confirm-password">Confirm Password</label>
-            <input id="confirm-password" v-model="confirmPassword" type="password" required minlength="8" />
+            <input id="confirm-password" v-model="confirmPassword" type="password" required minlength="8" autocomplete="new-password" />
           </div>
           <p v-if="errorMessage" class="error-text">{{ errorMessage }}</p>
           <button type="submit" :disabled="isLoading">
-            {{ isLoading ? 'Resetting...' : 'Reset Password' }}
+            {{ isLoading ? 'Saving...' : 'Save Password' }}
           </button>
         </form>
       </div>
@@ -386,8 +422,12 @@ The flow uses three existing APIs:
 
 <script>
 var USERS_DATA_SOURCE_ID = 123456; // Replace with your Users data source ID
-var EMAIL_COLUMN = 'Email';        // The column name for email in your data source
-var PASSWORD_COLUMN = 'Password';  // The column name for password in your data source
+var PASSWORD_COLUMN = 'Password';  // The same column as validation.email.passwordColumn
+
+// Fixed lines: never show the server's message or branch on its error type
+var SEND_FAILED = "We couldn't send the email. Check the address and try again.";
+var CODE_FAILED = "That code didn't work. Check it and try again, or resend the email.";
+var SAVE_FAILED = "We couldn't save that password. Try a different one.";
 
 export default {
   data: function() {
@@ -398,36 +438,26 @@ export default {
       newPassword: '',
       confirmPassword: '',
       errorMessage: '',
-      isLoading: false,
-      dataSource: null
+      isLoading: false
     };
   },
   methods: {
-    getDataSource: async function() {
-      if (!this.dataSource) {
-        this.dataSource = await Fliplet.DataSources.connect(USERS_DATA_SOURCE_ID);
-      }
-      return this.dataSource;
-    },
     sendCode: async function() {
       this.errorMessage = '';
       this.isLoading = true;
 
       try {
-        var ds = await this.getDataSource();
-        var where = {};
-        where[EMAIL_COLUMN] = this.email;
-
-        // On success the server generates a code, stores it on the entry, sends it
-        // via email, and returns 204. Invalid or missing input returns an error.
-        await ds.sendValidation({
-          type: 'email',
-          where: where
+        // Resolves whether or not the address has an account, so the screen
+        // moves on either way. A new email replaces the previous code.
+        await Fliplet.Session.sendSignInEmail({
+          dataSourceId: USERS_DATA_SOURCE_ID,
+          email: this.email.trim()
         });
 
-        this.step = 'verify';
+        this.code = '';
+        this.step = 'code';
       } catch (error) {
-        this.errorMessage = 'Something went wrong. Please try again.';
+        this.errorMessage = SEND_FAILED;
       } finally {
         this.isLoading = false;
       }
@@ -437,28 +467,24 @@ export default {
       this.isLoading = true;
 
       try {
-        var ds = await this.getDataSource();
-
-        // Server validates the code and marks the session for password reset.
-        // This also logs the user in temporarily so updateUserPassword works.
-        await ds.validate({
-          type: 'email',
-          where: {
-            // The match column (email/identifier) is required alongside the code.
-            [EMAIL_COLUMN]: this.email,
-            code: this.code
-          },
-          requiresPasswordReset: true
+        // Signs the user in with the code, so updateUserPassword can run
+        await Fliplet.Session.authorize({
+          passport: 'dataSource',
+          dataSourceId: USERS_DATA_SOURCE_ID,
+          email: this.email.trim(),
+          code: this.code.trim()
         });
 
-        this.step = 'reset';
+        this.step = 'password';
       } catch (error) {
-        this.errorMessage = 'Invalid or expired code. Please try again.';
+        // Stay on this step: one typo must not cost a new email
+        this.code = '';
+        this.errorMessage = CODE_FAILED;
       } finally {
         this.isLoading = false;
       }
     },
-    resetPassword: async function() {
+    savePassword: async function() {
       this.errorMessage = '';
 
       if (this.newPassword !== this.confirmPassword) {
@@ -474,16 +500,16 @@ export default {
       this.isLoading = true;
 
       try {
-        // Server updates the password on the data source entry and logs out the user.
+        // Saves the password and signs the user out
         await Fliplet.Session.updateUserPassword({
           newPassword: this.newPassword,
           passwordColumn: PASSWORD_COLUMN
         });
 
-        // Password updated — redirect to login
+        // Back to the login screen to sign in with the new password
         this.$router.push('/login');
       } catch (error) {
-        this.errorMessage = 'Failed to reset password. Please try again.';
+        this.errorMessage = SAVE_FAILED;
       } finally {
         this.isLoading = false;
       }
@@ -497,11 +523,24 @@ export default {
 
 | Step | Client calls | Server does |
 |---|---|---|
-| Send code | `dataSource.sendValidation({ type: 'email', where: { Email: '...' } })` | On success, generates code, stores on entry, sends email, returns 204. |
-| Verify code | `dataSource.validate({ type: 'email', where: { Email: '...', code: '...' }, requiresPasswordReset: true })` | Validates code, checks expiry (24h default), creates temporary session. |
-| Reset password | `Fliplet.Session.updateUserPassword({ newPassword, passwordColumn })` | Updates password column on data source entry, logs out user. |
+| Send code | `Fliplet.Session.sendSignInEmail({ dataSourceId, email })` | Answers 204 for every well-formed address. Emails a code to an address with an account; replaces any earlier code. |
+| Check code | `Fliplet.Session.authorize({ passport: 'dataSource', dataSourceId, email, code })` | Checks the code (single use, `expire` minutes, 5 wrong tries) and signs the user in. |
+| Save password | `Fliplet.Session.updateUserPassword({ newPassword, passwordColumn })` | Writes the password column through the data source's `beforeQuery` hooks, then signs the user out. |
 
-This is the same flow the V2 login widget uses. All security-critical operations (code generation, validation, password storage) happen server-side.
+See [codes, attempts and failures](../fliplet-session.md#codes-attempts-and-failures) and [rate limits](../fliplet-session.md#rate-limits) for the server's rules.
+
+## Older calls: `sendValidation` and `validate`
+
+<p class="warning"><strong>Older calls:</strong> <code>connection.sendValidation()</code> and <code>connection.validate()</code> are kept for existing apps that already use them. New apps use <a href="../fliplet-session#sign-in-with-email">sign in with email</a> for passwordless sign-in, email verification and password reset.</p>
+
+Both are methods of a data source connection (`await Fliplet.DataSources.connect(id)`) and need the same `validation.email` block.
+
+| Call | Input | Result |
+|---|---|---|
+| `connection.sendValidation(data)` | `{ type: 'email', where: { Email: '...' } }`, where the key is `validation.email.matchColumn` | Resolves (HTTP 204) once the server has emailed a code to the matching row. |
+| `connection.validate(data)` | `{ type: 'email', where: { Email: '...', code: '...' } }` | Resolves with the matched row and signs the user in to the data source, then refreshes the cached session. |
+
+Unlike sign in with email, these calls never send a link, keep a code for 24 hours unless `expire` is set, and limit failed codes per account and per device rather than per code.
 
 ## Patterns — DO and DON'T
 
@@ -527,6 +566,15 @@ var session = await Fliplet.User.getCachedSession();
 
 // DO: Show generic "Invalid email or password" errors
 // DON'T: Reveal whether the email or password was wrong separately
+
+// DO: Use sign in with email for passwordless login, one-time codes, magic links and password reset
+await Fliplet.Session.sendSignInEmail({ dataSourceId: id, email });
+await Fliplet.Session.authorize({ passport: 'dataSource', dataSourceId: id, email, code });
+
+// DON'T: Generate, send, store or compare sign-in, verification or reset codes in app code
+// No Math.random() or crypto codes, no code columns, no codes sent with Fliplet.Communicate.
+
+// DON'T: Use sendValidation() / validate() in new apps — they are older calls kept for existing apps
 ```
 
 ## Related
@@ -535,6 +583,6 @@ var session = await Fliplet.User.getCachedSession();
 - [V3 App Bootstrap](app-bootstrap) — the three boot-HTML constraints every V3 app must satisfy.
 - [Session JS APIs](../fliplet-session) — full session API reference
 - [Login Component](../components/login) — V2 login component hooks
-- [Email Verification](../components/email-verification) — passwordless login flow
+- [Sign in with email](../fliplet-session.md#sign-in-with-email) — passwordless sign-in with an emailed code or link
 - [Data Source Security](../../Data-source-security) — security rules for user data sources
 - [App Security](../../App-security) — app-level access control rules
