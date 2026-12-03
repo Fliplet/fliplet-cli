@@ -153,7 +153,7 @@ The link opens the published web app on its login route. `app.settings.signIn` i
 |---|---|
 | `dataSourceId` | The users data source. Without it, or pointing at another data source, no email carries a link. |
 | `loginPath` | The route the link opens. Defaults to `/login`. |
-| `hashRouting` | `true` for hash URLs, `false` for history URLs. Defaults to `true`. |
+| `hashRouting` | `true` for hash URLs, `false` for history URLs (V3 Vue apps on the web use history URLs, so set `false`). Defaults to `true`, so always set it. |
 | `linkLifetimeMinutes` | Minutes the link works for, from 1 to 60. Defaults to 10. |
 
 When `signIn.dataSourceId` points at this data source, `signIn.allowedDomains`, `signIn.createAccountForAllowedDomains` and `signIn.noAccountTemplate` also apply, in place of the data source's own domain settings.
@@ -232,7 +232,7 @@ A link works once, for `signIn.linkLifetimeMinutes`, and only in the browser ses
 - It works for `validation.email.expire` minutes, or 24 hours when that is not set.
 - Each address has one pending sign-in at a time. A new email replaces it, and a successful sign-in clears it, so each code and link works once.
 - Five wrong tries cancel the pending sign-in. Wrong codes and links opened in another browser count together. After that, the user has to request a new email.
-- A refused sign-in rejects with HTTP 400 and `{ message, type }`. For a code, `type` is always `CODE_INVALID` ("The code is not valid."), whether the code was wrong, expired or used up, or the address has no account. A link can fail with `LINK_EXPIRED`, `LINK_OTHER_BROWSER`, `LINK_USED`, `LINK_INVALID`, `LINK_DISABLED` or `CODE_ATTEMPTS_EXCEEDED`.
+- When the server refuses a code or link, it answers HTTP 400 with `{ message, type }`. For a code, `type` is `CODE_INVALID` ("The code is not valid."), whether the code was wrong, expired or used up, or the address has no account. A link can fail with `LINK_EXPIRED`, `LINK_OTHER_BROWSER`, `LINK_USED`, `LINK_INVALID` or `CODE_ATTEMPTS_EXCEEDED`. A data source without `validation.email`, an environment without sign in with email (`LINK_DISABLED`), a server error or a rate limit answers differently.
 
 Show one fixed line for a failed code and one for a failed link. Do not show the server's message or branch on `type`: a screen that tells the reasons apart helps someone probing an address or a link.
 
@@ -275,10 +275,10 @@ await Fliplet.Session.updateUserPassword({
 ```
 
 - The user must be signed in to the data source, for example with the code from `sendSignInEmail`.
-- Set `validation.email.passwordColumn` on the data source to the password column. The server uses it ahead of the `passwordColumn` you pass.
+- The data source needs a `validation.email` block (sign in with email needs one anyway). Set its `passwordColumn` to the password column: the server uses it ahead of the `passwordColumn` you pass, and if neither is set the password is saved under a key named `undefined`.
 - The new password goes through the data source's `beforeQuery` hooks, so a hash hook that runs on `beforeQuery` hashes it, as it does for a password login.
 - Common passwords are refused.
-- On success the user is signed out of the data source, and must sign in again with the new password.
+- On success the user is signed out of every login in the session, not just the data source, and must sign in again with the new password.
 
 ---
 

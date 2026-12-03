@@ -28,7 +28,7 @@ Authenticate a user against a Data Source using `Fliplet.Session.authorize()`. T
 ```js
 async function loginUser(email, password, dataSourceId) {
   try {
-    const session = await Fliplet.Session.authorize({
+    const { session } = await Fliplet.Session.authorize({
       passport: 'dataSource',
       dataSourceId: dataSourceId,
       where: {
@@ -62,7 +62,7 @@ async function loginUser(email, password, dataSourceId) {
 | `dataSourceId` | Number | Yes | The ID of the Data Source containing user records |
 | `where` | Object | Yes | Field-value pairs to match. Typically `{ Email, Password }` |
 
-**Returns:** `Promise<Session>` — the session object with `entries.dataSource.data` containing the matched user record.
+**Returns:** `Promise<{ session }>` — `session.entries.dataSource.data` is the matched user record.
 
 **Errors:** Throws if credentials don't match or if the network request fails. The error does NOT reveal whether the email or password was wrong (security best practice).
 
@@ -318,7 +318,7 @@ Password reset uses [sign in with email](../fliplet-session.md#sign-in-with-emai
 The flow is one screen with three steps:
 
 1. `Fliplet.Session.sendSignInEmail({ dataSourceId, email })` — the server emails a 6-character code.
-2. `Fliplet.Session.authorize({ passport: 'dataSource', dataSourceId, email, code })` — the server checks the code and signs the user in.
+2. `Fliplet.Session.authorize({ passport: 'dataSource', dataSourceId, email, code })` — the server checks the code and signs the user in. From here the user is signed in, so leaving before step 3 keeps them signed in with their old password.
 3. `Fliplet.Session.updateUserPassword({ newPassword, passwordColumn })` — the server saves the new password and signs the user out, so they go back to the login screen.
 
 ### Data source setup
@@ -342,7 +342,11 @@ The users data source needs a `validation.email` block. Set `passwordColumn` to 
 }
 ```
 
+Store passwords hashed: give the data source an `operations` hook with `"payload": { "Password": ["hash"] }` whose `runOn` includes `beforeQuery` (see [Data Source Hooks](../../Data-Source-Hooks.md)). The password login and `updateUserPassword` both hash through it.
+
 For a password-only app, do not set `app.settings.signIn`, so the email carries the code only. A sign-in link would sign the user in on the login screen and skip the new-password step. See [when the email carries a link](../fliplet-session.md#when-the-email-carries-a-link).
+
+An app that also offers sign in with email already has a `validation.email` block: add `passwordColumn` to it and keep its template and `expire`, which serve both. Its emails can carry a link, which signs the user in on the login screen, so that screen must take a user who asked for a reset on to the new-password step.
 
 ### Forgot Password Screen (Vue SFC)
 
@@ -443,6 +447,8 @@ export default {
   },
   methods: {
     sendCode: async function() {
+      if (this.isLoading) return;
+
       this.errorMessage = '';
       this.isLoading = true;
 
@@ -537,10 +543,10 @@ Both are methods of a data source connection (`await Fliplet.DataSources.connect
 
 | Call | Input | Result |
 |---|---|---|
-| `connection.sendValidation(data)` | `{ type: 'email', where: { Email: '...' } }`, where the key is `validation.email.matchColumn` | Resolves (HTTP 204) once the server has emailed a code to the matching row. |
+| `connection.sendValidation(data)` | `{ type: 'email', where: { Email: '...' } }`, where the key is `validation.email.matchColumn` | Resolves (HTTP 204) once the server has emailed a code to the matching row. Rejects when no row matches. |
 | `connection.validate(data)` | `{ type: 'email', where: { Email: '...', code: '...' } }` | Resolves with the matched row and signs the user in to the data source, then refreshes the cached session. |
 
-Unlike sign in with email, these calls never send a link, keep a code for 24 hours unless `expire` is set, and limit failed codes per account and per device rather than per code.
+Unlike sign in with email, these calls never send a link, reject an address with no matching row (so they tell a known address from an unknown one), and never cancel a code after wrong tries: failed codes are limited per account and per device instead.
 
 ## Patterns — DO and DON'T
 
