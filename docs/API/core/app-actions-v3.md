@@ -1227,7 +1227,7 @@ Set `auditPolicy` to control what Fliplet writes to future audit logs for a V3 a
 
 ### Configure the policy
 
-Before creating or updating an action with a policy, call the list endpoint on the target API, `GET /v3/apps/:appId/actions?limit=1`. Proceed only when the response contains top-level `auditPolicySupported: true`. This avoids silently relying on a policy the API does not support.
+Before previewing a policy or saving it on an action, call the list endpoint on the target API, `GET /v3/apps/:appId/actions?limit=1`. Proceed only when the response contains top-level `auditPolicySupported: true`.
 
 Pass an `auditPolicy` object to `create()` or `update()`. Each update that includes a policy object replaces the saved policy, so include both sides if you want to keep rules on both payload and result. A missing side or an empty rule object leaves that side eligible for logging. Paths in `payload` start at `context.payload`. Paths in `result` start at the value returned by `execute()`, inside the server response's `data` field.
 
@@ -1257,9 +1257,51 @@ await Fliplet.App.V3.Actions.update(12345, {
 
 For that policy, the audit record can contain `data.payload.accountId`, and a returned `recoveryCode` appears as `[REDACTED]` in `data.result.data`. The caller still receives the original recovery code.
 
+### Preview a proposed policy
+
+App editors can use `POST /v3/apps/:appId/actions/audit-policy/preview` on the master (development) app when the list endpoint reports `auditPolicySupported: true`. The preview applies the policy to fictional samples without saving a policy, running an action, or writing an execution audit record.
+
+Send an `auditPolicy` object and at least one sample, `payload` or `result`, as JSON. Use the raw value that `execute()` would return on success as `result`. JSON `null` is a valid sample. The combined policy and samples have a 16 KiB limit.
+
+**Fictional request body**
+
+```json
+{
+  "auditPolicy": {
+    "payload": { "allow": ["$['accountId']"] },
+    "result": { "redact": ["$['recoveryCode']"] }
+  },
+  "payload": {
+    "accountId": 42,
+    "password": "fictional-password"
+  },
+  "result": {
+    "recoveryCode": "fictional-recovery-code"
+  }
+}
+```
+
+**Preview response**
+
+```json
+{
+  "status": "AUDIT_POLICY_PREVIEWED",
+  "data": {
+    "payload": { "accountId": 42 },
+    "result": {
+      "success": true,
+      "data": { "recoveryCode": "[REDACTED]" }
+    }
+  },
+  "omitted": {}
+}
+```
+
+The response's `data` contains the projected audit fields, and `omitted` reports any side the filter could not process. Fields excluded by the policy are left out of `data`.
+
 ### Verify or clear the saved policy
 
-Read `(await Fliplet.App.V3.Actions.getById(12345)).auditPolicy` to verify the saved development policy. A schedule can run in development, so save its policy before enabling it. When publishing to a live app, inspect `(await Fliplet.App.V3.Actions.publish(12345)).action.auditPolicy` to verify the live copy. To verify actual audit output, use a run you are authorized to make and pass fictional values, then inspect `getLogs()` for that run.
+Read `(await Fliplet.App.V3.Actions.getById(12345)).auditPolicy` to verify the saved development policy. A schedule can run in development, so save its policy before enabling it. When publishing to a live app, inspect `(await Fliplet.App.V3.Actions.publish(12345)).action.auditPolicy` to verify the live copy. To verify what Fliplet actually stored, use a run you are authorized to make and pass fictional values, then inspect `getLogs()` for that run.
 
 Leave `auditPolicy` out of an update to preserve it. To clear it and restore default audit logging for future runs, use the following update on a supported API and republish if the live action should also change.
 
@@ -1557,7 +1599,7 @@ The `data` object contains:
 
 | Field | Type | Present | Description |
 |-------|------|---------|-------------|
-| `mode` | String | Always | `"scheduled"` for runs dispatched by the scheduler or server event worker, `"on-demand"` for manual runs |
+| `mode` | String | Always | `"scheduled"` for runs dispatched by the scheduler or server event worker. `"on-demand"` for manual and client analytics runs. |
 | `runOn` | String | Always | `"server"` or `"client"` |
 | `taskId` | Number | Always | The action ID that was executed |
 | `payload` | JSON value | When recorded | The logged payload. An audit policy can filter fields, omit the entire payload, or replace it with `[REDACTED]`. Some scheduled runs have no stored payload. |
