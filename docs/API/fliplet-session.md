@@ -1,12 +1,12 @@
 ---
 title: Fliplet.Session
-description: "Read, write, and clear the current user session — including cached offline sessions — for authentication state in Fliplet apps."
+description: "Sign users in by email code or link, reset passwords, and read, write, and clear the current user session in Fliplet apps."
 type: api-reference
 tags: [js-api, session]
 v3_relevant: true
 deprecated: false
 category: identity
-capabilities: [session, auth session, login state, current user session, offline session, signin state, passport, sso session, connected account]
+capabilities: [session, auth session, login state, current user session, offline session, signin state, passport, sso session, connected account, email sign-in, passwordless login, one-time code, magic link, password reset]
 ---
 # `Fliplet.Session`
 
