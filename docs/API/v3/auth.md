@@ -342,7 +342,7 @@ The users data source needs a `validation.email` block. Set `passwordColumn` to 
 }
 ```
 
-Store passwords hashed: give the data source an `operations` hook with `"payload": { "Password": ["hash"] }` whose `runOn` includes `beforeQuery` (see [Data Source Hooks](../../Data-Source-Hooks.md)). The password login and `updateUserPassword` both hash through it.
+Store passwords hashed: give the data source an `operations` hook with `"payload": { "Password": ["hash"] }` whose `runOn` includes `beforeQuery`. The password login and `updateUserPassword` both hash through it.
 
 For a password-only app, do not set `app.settings.signIn`, so the email carries the code only. A sign-in link would sign the user in on the login screen and skip the new-password step. See [when the email carries a link](../fliplet-session.md#when-the-email-carries-a-link).
 
