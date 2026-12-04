@@ -63,7 +63,7 @@ Fliplet.Payments.Checkout.create({
 
 ### Subscription or membership
 
-**Recorded on a row:** the first payment only. Renewals and cancellations reach you as Stripe events through `Customers.getLogs()`. See the [membership example](#a-monthly-membership-for-signed-in-members).
+**Recorded on a row:** the first payment only. To know whether a subscription is active, read it from Stripe with `Customers.getSubscriptions()`. See the [membership example](#a-monthly-membership-for-signed-in-members).
 
 ```js
 // customer: from Customers.create() for the signed-in member
@@ -84,7 +84,7 @@ Fliplet.Payments.Checkout.create({
 
 ### Free trial on a subscription
 
-**Recorded on a row:** no. The trial's first payment is zero, and a zero total is never recorded. Follow the subscription through `Customers.getLogs()`.
+**Recorded on a row:** no. The trial's first payment is zero, and a zero total is never recorded. `Customers.getSubscriptions()` shows the subscription as `trialing`.
 
 ```js
 Fliplet.Payments.Checkout.create({
@@ -232,9 +232,9 @@ The webhook is what lets Fliplet [record payments on a row](#recording-payments-
    | Events | Needed for |
    |---|---|
    | `checkout.session.completed` and `checkout.session.async_payment_succeeded` | Recording payments on a row. `async_payment_succeeded` is the settlement of a delayed payment method, which can arrive minutes or days later |
-   | `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | Following subscriptions through `Customers.getLogs()` |
+   | `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | A history of subscription changes through `Customers.getLogs()` |
 
-   Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment.
+   Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment. `Customers.getSubscriptions()` reads Stripe directly and needs no webhook events.
 
    ![Stripe webhook](../assets/img/stripe-webhook.png)
 
@@ -677,7 +677,7 @@ The same code runs in test and live mode, because your keys never appear in it. 
 
 **Prerequisites:**
 
-- Keys and a webhook with the subscription events ([Before you start](#before-you-start)).
+- Keys saved for the project ([Before you start](#before-you-start)).
 - A sign-in that `fliplet-payments` recognizes: a data source login whose data source validates users by email, or SAML2. Google, Microsoft, Apple and other OAuth sign-ins don't count.
 - The billing portal turned on in Stripe's settings.
 
@@ -721,46 +721,38 @@ The same code runs in test and live mode, because your keys never appear in it. 
    });
    ```
 
-3. Check whether the membership is active from the subscription events:
+3. Check whether the membership is active when a members-only screen opens:
 
    ```js
-   // Stripe can deliver events out of order, so the last one received isn't
-   // always the newest. A canceled subscription can't come back, so a late
-   // event never revives one.
-   var ENDED = ['canceled', 'incomplete_expired'];
-
-   // Read every page: a cancellation could be on any of them.
-   function getAllEvents(offset, collected) {
-     return Fliplet.Payments.Customers.getLogs({ limit: 1000, offset: offset }).then(function (page) {
-       var events = collected.concat(page);
-
-       return page.length < 1000 ? events : getAllEvents(offset + 1000, events);
-     });
+   // The plan you sell. With a catalog, compare its Price ID instead:
+   // return item.price.id === 'price_1Q2w3E4r5T6y7U8i';
+   function isMonthlyMembership(item) {
+     return item.price.currency === 'usd' &&
+       item.price.unit_amount >= 1500 &&
+       !!item.price.recurring && item.price.recurring.interval === 'month';
    }
 
    function isMembershipActive() {
-     return getAllEvents(0, []).then(function (logs) {
-       var subscriptions = {}; // the latest known state of each subscription, by ID
-
-       logs
-         .filter(function (log) { return /^customer\.subscription\./.test(log.data.type); })
-         .forEach(function (log) { // oldest received first
-           var subscription = log.data.object;
-           var known = subscriptions[subscription.id];
-
-           if (!known || ENDED.indexOf(known.status) === -1) {
-             subscriptions[subscription.id] = subscription;
-           }
-         });
-
-       return Object.keys(subscriptions).some(function (id) {
-         return ['active', 'trialing'].indexOf(subscriptions[id].status) !== -1;
+     return Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
+       return subscriptions.some(function (subscription) {
+         return subscription.status === 'active' && subscription.items.data.some(isMonthlyMembership);
        });
      });
    }
+
+   isMembershipActive().then(function (active) {
+     showMembersArea(active);
+   }).catch(function (error) {
+     // The check couldn't run, for example a network or Stripe error. That doesn't
+     // mean the member has no subscription: offer a retry, not the paywall.
+     console.error('Could not check the membership:', Fliplet.parseError(error));
+     showRetry();
+   });
    ```
 
-   `getLogs()` returns events for the signed-in member only, oldest received first. A status that changes back and forth, such as `active` and `past_due`, can show the older value until the next event arrives.
+   `getSubscriptions()` reads the signed-in member's subscriptions from Stripe on every call, from every Stripe customer with their email, so renewals, failed payments and cancellations show as soon as Stripe records them. Check it when a members-only screen opens, rather than saving the answer in a data source or on the device, where it goes stale.
+
+   Compare each subscription with the plan you sell, as `isMonthlyMembership()` does: the checkout is built in the browser, so a member could start a cheaper subscription of their own. Count `trialing` as well if you sell a free trial, and `past_due` if members keep access while Stripe retries a failed renewal.
 
 4. Let members manage or cancel the subscription:
 
@@ -772,12 +764,12 @@ The same code runs in test and live mode, because your keys never appear in it. 
    });
    ```
 
-**Verification:** the subscription appears under the customer in Stripe, and `isMembershipActive()` resolves with `true` once the `customer.subscription.created` event arrives.
+**Verification:** the subscription appears under the customer in Stripe, and `isMembershipActive()` resolves with `true` once checkout completes.
 
 **Common pitfalls:**
 
 - `Customers.create()` rejects with a 401: the member isn't signed in with a login `fliplet-payments` recognizes. A Studio account doesn't count.
-- `isMembershipActive()` stays `false`: the webhook endpoint is missing the subscription events.
+- `isMembershipActive()` stays `false` right after paying: the subscription is `incomplete` until a 3-D Secure check or a delayed payment method completes, then turns `active`.
 - The billing portal fails to open: its settings haven't been saved in Stripe.
 
 ## API reference
@@ -826,6 +818,18 @@ Requires an end user signed in with a login `fliplet-payments` recognizes:
 
 Google, Microsoft, Apple and other OAuth sign-ins, and Studio accounts, don't count. Otherwise it rejects with `401` ("Please sign in to manage billing"). For a guest checkout, pass `customer_email` to `Checkout.create()` instead.
 
+### `Customers.getSubscriptions()`
+
+Resolves with the signed-in end user's Stripe [subscriptions](https://docs.stripe.com/api/subscriptions/object), read from Stripe when you call it: newest first, every status included (`active`, `trialing`, `past_due`, `canceled` and the rest). Requires the same sign-in as `Customers.create()`. It covers every Stripe customer with that user's email, so subscriptions started outside the project on the same Stripe account are included, and resolves with `[]` when there are none. Use it to decide access: it doesn't depend on webhook events arriving, or arriving in order. A rejection means the check couldn't run (no sign-in, a network or Stripe error), not that the user has no subscription.
+
+```js
+Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
+  subscriptions.forEach(function (subscription) {
+    console.log(subscription.id, subscription.status, subscription.cancel_at_period_end);
+  });
+});
+```
+
 ### `Customers.getLogs(options)`
 
 Resolves with the stored Stripe webhook events for the signed-in end user's Stripe customer. Requires the same sign-in as `Customers.create()`. Resolves with `[]` when that user has no Stripe customer yet.
@@ -834,7 +838,7 @@ Resolves with the stored Stripe webhook events for the signed-in end user's Stri
 - `offset` (Number, default 0)
 - `where.type` (String, optional): one Stripe event type, such as `customer.subscription.updated`
 
-Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results come oldest received first. Stripe can deliver events out of order, so that isn't always the order they happened, and `createdAt` is when Fliplet received the event. Only events your webhook endpoint subscribes to are stored. See the [membership example](#a-monthly-membership-for-signed-in-members) for working out a subscription's state.
+Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results come oldest received first. Stripe can deliver events out of order, so that isn't always the order they happened, and `createdAt` is when Fliplet received the event. Only events your webhook endpoint subscribes to are stored. Use logs to show a history, not to decide whether a subscription is active now: use `Customers.getSubscriptions()` for that.
 
 ```js
 Fliplet.Payments.Customers.getLogs({
@@ -859,7 +863,7 @@ Opens Stripe's billing portal for the signed-in end user's Stripe customer. Requ
 | Checkout rejects with a Stripe message such as "Received unknown parameter" | Your Stripe account's API version doesn't accept that option | Check the option in the [Stripe API reference](https://docs.stripe.com/api/checkout/sessions/create) for your account's version, or leave it out |
 | Checkout rejects with a `403` | The row named by `client_reference_id` isn't the buyer's, or `flPurchaseToken` is missing or wrong | Send the row's own `ownershipTokenColumn` value as `flPurchaseToken` |
 | Checkout rejects with "Payments have not been configured for this app" | No keys are saved for this project, for example in a copied project | Save keys with `Configuration.update()` |
-| `Customers.create()`, `getLogs()` or `openBillingPortal()` rejects with a `401` | Nobody is signed in with a login `fliplet-payments` recognizes | Use a data source login that validates by email, or SAML2, or use `customer_email` for guests |
+| `Customers.create()`, `getSubscriptions()`, `getLogs()` or `openBillingPortal()` rejects with a `401` | Nobody is signed in with a login `fliplet-payments` recognizes | Use a data source login that validates by email, or SAML2, or use `customer_email` for guests |
 | The checkout window doesn't open and the promise rejects with `paymentIncomplete` | The browser blocked the pop-up because checkout didn't start straight from a click | Do slow work before the click, so the handler only calls `Checkout.create()` |
 | The order row stays unpaid | Payment recording refused the payment | Read the `app.billing.notRecorded` entry in the project's audit log |
 | Stripe shows failed webhook deliveries | The saved signing secret is from another endpoint or mode | Save the signing secret of this endpoint with `Configuration.updateSigningSecret()` |
