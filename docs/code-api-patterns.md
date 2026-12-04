@@ -238,7 +238,7 @@ const safeNavigation = async (destination, data = null) => {
 
 **When to use:**
 - **Email** - Detailed information, receipts, welcome messages, newsletters
-- **SMS** - Urgent notifications, verification codes, brief alerts
+- **SMS** - Urgent notifications, brief alerts
 - **Push notifications** - In-app alerts, reminders, real-time updates
 
 ```js
