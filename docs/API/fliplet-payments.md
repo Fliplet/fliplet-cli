@@ -752,6 +752,7 @@ Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on 
        // disabled unless checkout ends without one
        canSubscribe = false;
        updateSubscribe();
+       planBeforeCheckout = findPlanSubscription(memberSubscriptions);
 
        // The plan name goes in subscription_data.metadata: Stripe copies it to the
        // subscription. Top-level metadata stays on the checkout session.
@@ -775,9 +776,7 @@ Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on 
          // Not "Payment received": a free trial takes no payment
          showMessage('Confirming your membership…');
 
-         return waitForMembership(10).then(function (subscriptions) {
-           showMembershipFrom(subscriptions);
-         }, handleMembershipError); // both defined in step 3
+         return showResultOf(waitForMembership(10)); // defined in step 3
        }, function (error) {
          if (error === T('app.payments.error.paymentPending')) {
            // Stripe may still start the subscription: the pending screen, as
@@ -802,9 +801,11 @@ Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on 
    var memberSubscriptions = null; // every subscription from the last check
    var shownSubscriptionId = null; // the subscription the #manage button opens
    var canSubscribe = false; // the paywall shows, after a successful check
-   // Checkout completed or is pending: until a plan subscription shows up,
+   // Checkout completed or is pending: until the new subscription shows up,
    // finding nothing means "still confirming", never the paywall
    var justSubscribed = false;
+   var planBeforeCheckout = null; // the newest plan subscription before that checkout
+   var latestCheck = null; // the newest check: only its answer changes the screen
 
    // The member's newest subscription to this plan with one of these statuses,
    // or with any status when none are given. Subscriptions to other plans, or
@@ -856,13 +857,15 @@ Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on 
      var pastDue = findPlanSubscription(subscriptions, ['past_due']);
      var incomplete = findPlanSubscription(subscriptions, ['incomplete']);
      var stopped = findPlanSubscription(subscriptions, ['unpaid', 'paused']);
+     var newest = findPlanSubscription(subscriptions); // any status, ended ones too
 
      memberSubscriptions = subscriptions;
      shownSubscriptionId = null;
      canSubscribe = false;
 
-     // A plan subscription has shown up, so the usual screens apply again
-     if (active || pastDue || incomplete) {
+     // The new subscription has shown up, even one Stripe has already ended, so
+     // the usual screens apply again. One from before the checkout doesn't count.
+     if (active || (newest && (!planBeforeCheckout || newest.id !== planBeforeCheckout.id))) {
        justSubscribed = false;
      }
 
@@ -896,10 +899,27 @@ Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on 
      updateSubscribe();
    }
 
+   // Shows the screen for a check once it answers, unless a newer check has
+   // started: a slow older answer could bring the paywall back for a member who
+   // has the plan. No Subscribe while a check runs, for the same reason.
+   function showResultOf(check) {
+     latestCheck = check;
+     canSubscribe = false;
+     updateSubscribe();
+
+     return check.then(function (subscriptions) {
+       if (check === latestCheck) {
+         showMembershipFrom(subscriptions);
+       }
+     }, function (error) {
+       if (check === latestCheck) {
+         handleMembershipError(error);
+       }
+     });
+   }
+
    function showMembership() {
-     return Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
-       showMembershipFrom(subscriptions);
-     }).catch(handleMembershipError);
+     return showResultOf(Fliplet.Payments.Customers.getSubscriptions());
    }
 
    // Optional: showPending shows its message with this "Check again" button, as
