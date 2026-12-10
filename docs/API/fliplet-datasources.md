@@ -70,7 +70,7 @@ A query's `where` filters column values under `data`; entry metadata filters use
 | Listen for changes | [Subscriptions](datasources/subscriptions.md): `subscribe` and subscription handle methods |
 | Native local storage | [Offline database](datasources/offline-database.md): `Database`, handles and collections |
 | Manage source settings | [Managing data sources](datasources/managing-data-sources.md): `get`, `getById`, `create`, namespace `update`, `delete` and source roles |
-| Authenticate app users | [App authentication](v3/auth.md): `sendValidation` and `validate` |
+| Authenticate app users | [Sign in with email](fliplet-session.md#sign-in-with-email) and [app authentication](v3/auth.md); `sendValidation` and `validate` are [older calls](v3/auth.md#older-calls-sendvalidation-and-validate) kept for existing apps |
 | Secure and verify access | [Security entry](../Data-source-security.md), [rule reference](datasources/security-rules.md), [policy examples](datasources/security-examples.md) and [preview testing](datasources/testing-security.md) |
 | Server hooks | [Data source hooks](../Data-Source-Hooks.md) |
 
