@@ -9456,19 +9456,24 @@ All error responses follow this format:
 
 ## Debug an action
 
-You can debug an action in your browser. To debug app actions, open a browser tab on the action compile endpoint:
-- `URL` <strong>GET</strong> /v3/apps/:appId/actions/:actionId/compile?html
+Use DevTools in the app tab for actions running on the client. A server action
+runs in a separate browser on Fliplet's servers, so a breakpoint in your app
+tab cannot pause it.
 
-Below are the URLs for different regions
-- `EU` https://api.fliplet.com/v3/apps/:appId/actions/:actionId/compile?html
-- `US` https://us.api.fliplet.com/v3/apps/:appId/actions/:actionId/compile?html
-- `CA` https://ca.api.fliplet.com/v3/apps/:appId/actions/:actionId/compile?html
+For an action with a saved audit policy, opening
+`GET /v3/apps/:appId/actions/:actionId/compile?html` in a browser or calling
+`Fliplet.App.V3.Actions.compile(id)` returns HTTP `409`
+(`AUDIT_PROTECTION_REQUIRED`).
 
-### Steps to debug an app action V3
-- Open the browser DevTools by pressing the `F12` key
-- Go to Source tab and from the pages find the relevant function JS file
-- Put the Debug point in the code you want to debug
-- Go to the console and type `Fliplet.App.V3.Actions.runWithResult('action-name', {})` to execute the action with an optional payload
+1. To check what a proposed policy would store, [preview it](#preview-a-proposed-policy)
+   with fictional input and output. Previewing leaves the action and stored logs untouched.
+2. To check what the action actually does, run an active server action in a
+   test app with fictional input. Call `runWithResult(id, payload)` and
+   inspect `result.success` and `result.data`.
+3. To verify what Fliplet stored for that run, use `getLogs({ id })` and check
+   the run's audit record. For the [example policy](#configure-the-policy),
+   the caller gets the original recovery code and the stored result shows
+   `[REDACTED]`.
 
 ## Troubleshooting
 
