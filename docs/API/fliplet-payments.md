@@ -63,7 +63,7 @@ Fliplet.Payments.Checkout.create({
 
 ### Subscription or membership
 
-**Recorded on a row:** the first payment only. Renewals and cancellations reach you as Stripe events through `Customers.getLogs()`. See the [membership example](#a-monthly-membership-for-signed-in-members).
+**Recorded on a row:** the first payment only. To know whether a subscription is active, read it from Stripe with `Customers.getSubscriptions()`. `subscription_data.metadata.plan` names the plan on the subscription, so that check can tell it apart. See the [membership example](#a-monthly-membership-for-signed-in-members).
 
 ```js
 // customer: from Customers.create() for the signed-in member
@@ -78,13 +78,14 @@ Fliplet.Payments.Checkout.create({
       recurring: { interval: 'month' },
       product_data: { name: 'Monthly membership' }
     }
-  }]
+  }],
+  subscription_data: { metadata: { plan: 'monthly-membership-k7q2x' } }
 });
 ```
 
 ### Free trial on a subscription
 
-**Recorded on a row:** no. The trial's first payment is zero, and a zero total is never recorded. Follow the subscription through `Customers.getLogs()`.
+**Recorded on a row:** no. The trial's first payment is zero, and a zero total is never recorded. `Customers.getSubscriptions()` shows the subscription as `trialing`.
 
 ```js
 Fliplet.Payments.Checkout.create({
@@ -92,7 +93,10 @@ Fliplet.Payments.Checkout.create({
   customer: customer.id,
   // A recurring Price from your Stripe Dashboard
   line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }],
-  subscription_data: { trial_period_days: 14 }
+  subscription_data: {
+    trial_period_days: 14,
+    metadata: { plan: 'monthly-membership-k7q2x' }
+  }
 });
 ```
 
@@ -232,9 +236,9 @@ The webhook is what lets Fliplet [record payments on a row](#recording-payments-
    | Events | Needed for |
    |---|---|
    | `checkout.session.completed` and `checkout.session.async_payment_succeeded` | Recording payments on a row. `async_payment_succeeded` is the settlement of a delayed payment method, which can arrive minutes or days later |
-   | `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | Following subscriptions through `Customers.getLogs()` |
+   | `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | A history of subscription changes through `Customers.getLogs()` |
 
-   Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment.
+   Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment. `Customers.getSubscriptions()` reads Stripe directly and needs no webhook events.
 
    ![Stripe webhook](../assets/img/stripe-webhook.png)
 
@@ -677,107 +681,299 @@ The same code runs in test and live mode, because your keys never appear in it. 
 
 **Prerequisites:**
 
-- Keys and a webhook with the subscription events ([Before you start](#before-you-start)).
+- Keys saved for the project ([Before you start](#before-you-start)).
 - A sign-in that `fliplet-payments` recognizes: a data source login whose data source validates users by email, or SAML2. Google, Microsoft, Apple and other OAuth sign-ins don't count.
 - The billing portal turned on in Stripe's settings.
 
 **Steps:**
 
-1. Create or find the member's Stripe customer when the screen loads, so the Subscribe click only opens checkout:
+Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on every screen that uses any of it: each step calls functions defined in the others. Buttons a screen doesn't have are skipped, so a members-only screen without them runs it too.
+
+1. Describe the plan once, for checkout and the membership check to share. Then create or find the member's Stripe customer when the screen loads, so the Subscribe click only opens checkout:
 
    ```js
+   var PLAN = {
+     // Unique in your Stripe account and never changed: a readable part plus a
+     // random ending, chosen once. Make up your own ending for each plan; never
+     // reuse this example's. Never build it from the project's name or ID: a
+     // rename, or the draft and live projects having different IDs, would cut
+     // members off.
+     name: 'monthly-membership-k7q2x',
+     trialDays: 0, // for example 14, to sell a free trial. Only used at checkout.
+     price_data: {
+       currency: 'usd',
+       unit_amount: 1500, // $15.00 a month
+       recurring: { interval: 'month' },
+       product_data: { name: 'Monthly membership' }
+     }
+   };
    var memberCustomer = null;
 
    Fliplet.Payments.Customers.create({}).then(function (customer) {
      memberCustomer = customer; // the Stripe customer for the signed-in member
-     document.querySelector('#subscribe').disabled = false;
+     updateSubscribe(); // defined in step 3
    }).catch(function (error) {
-     // 401 when nobody is signed in with a login fliplet-payments recognizes
+     // 401 when nobody is signed in with an email data source login or SAML2.
+     // Google, Microsoft and Apple sign-ins don't count.
      console.error('Could not load the member:', Fliplet.parseError(error));
    });
    ```
 
-2. Subscribe from a button click:
+2. Subscribe from a button click, then wait for Stripe to confirm the membership. A new subscription stays `incomplete` for a moment after checkout, so the code checks every 2 seconds for up to 20 seconds:
 
    ```js
-   document.querySelector('#subscribe').addEventListener('click', function () {
-     Fliplet.Payments.Checkout.create({
-       mode: 'subscription',
-       customer: memberCustomer.id,
-       line_items: [{
-         quantity: 1,
-         price_data: {
-           currency: 'usd',
-           unit_amount: 1500, // $15.00 a month
-           recurring: { interval: 'month' },
-           product_data: { name: 'Monthly membership' }
-         }
-       }]
-       // With a catalog, use a recurring Price ID instead of price_data:
-       // line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }]
-     }).then(function () {
-       showMessage('Welcome! Your membership is active.');
-     }).catch(handleCheckoutError);
-   });
-   ```
+   // Checks now, then again every 2 seconds, up to checksLeft more times.
+   // Resolves with the subscriptions from the last check.
+   function waitForMembership(checksLeft) {
+     return Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
+       if (isMembershipActive(subscriptions) || checksLeft === 0) {
+         return subscriptions;
+       }
 
-3. Check whether the membership is active from the subscription events:
-
-   ```js
-   // Stripe can deliver events out of order, so the last one received isn't
-   // always the newest. A canceled subscription can't come back, so a late
-   // event never revives one.
-   var ENDED = ['canceled', 'incomplete_expired'];
-
-   // Read every page: a cancellation could be on any of them.
-   function getAllEvents(offset, collected) {
-     return Fliplet.Payments.Customers.getLogs({ limit: 1000, offset: offset }).then(function (page) {
-       var events = collected.concat(page);
-
-       return page.length < 1000 ? events : getAllEvents(offset + 1000, events);
+       return new Promise(function (resolve) {
+         setTimeout(resolve, 2000);
+       }).then(function () {
+         return waitForMembership(checksLeft - 1);
+       });
      });
    }
 
-   function isMembershipActive() {
-     return getAllEvents(0, []).then(function (logs) {
-       var subscriptions = {}; // the latest known state of each subscription, by ID
+   // Optional: a screen without a Subscribe button skips this
+   var subscribeButton = document.querySelector('#subscribe');
 
-       logs
-         .filter(function (log) { return /^customer\.subscription\./.test(log.data.type); })
-         .forEach(function (log) { // oldest received first
-           var subscription = log.data.object;
-           var known = subscriptions[subscription.id];
+   if (subscribeButton) {
+     subscribeButton.addEventListener('click', function () {
+       // Not before step 1's customer and step 3's first check are both in
+       if (!memberCustomer || !canSubscribe) {
+         return;
+       }
 
-           if (!known || ENDED.indexOf(known.status) === -1) {
-             subscriptions[subscription.id] = subscription;
-           }
-         });
+       // A second click would start a second subscription, so the button stays
+       // disabled unless checkout ends without one
+       canSubscribe = false;
+       updateSubscribe();
+       planBeforeCheckout = findPlanSubscription(memberSubscriptions);
 
-       return Object.keys(subscriptions).some(function (id) {
-         return ['active', 'trialing'].indexOf(subscriptions[id].status) !== -1;
+       // The plan name goes in subscription_data.metadata: Stripe copies it to the
+       // subscription. Top-level metadata stays on the checkout session.
+       var subscriptionData = { metadata: { plan: PLAN.name } };
+
+       // A free trial only for a member who never had this plan: step 3 keeps
+       // every subscription from the last check, ended ones included
+       if (PLAN.trialDays && memberSubscriptions && !findPlanSubscription(memberSubscriptions)) {
+         subscriptionData.trial_period_days = PLAN.trialDays;
+       }
+
+       Fliplet.Payments.Checkout.create({
+         mode: 'subscription',
+         customer: memberCustomer.id,
+         line_items: [{ quantity: 1, price_data: PLAN.price_data }],
+         // With a catalog, use a recurring Price ID instead of price_data:
+         // line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }],
+         subscription_data: subscriptionData
+       }).then(function () {
+         justSubscribed = true;
+         // Not "Payment received": a free trial takes no payment
+         showMessage('Confirming your membership…');
+
+         return showResultOf(waitForMembership(10)); // defined in step 3
+       }, function (error) {
+         if (error === T('app.payments.error.paymentPending')) {
+           // Stripe may still start the subscription: the pending screen, as
+           // after a completed checkout, never the paywall
+           justSubscribed = true;
+           showMembership();
+           return;
+         }
+
+         // Checkout ended without a subscription: the member can try again
+         canSubscribe = true;
+         updateSubscribe();
+         handleCheckoutError(error); // defined in "Handling the result"
        });
      });
    }
    ```
 
-   `getLogs()` returns events for the signed-in member only, oldest received first. A status that changes back and forth, such as `active` and `past_due`, can show the older value until the next event arrives.
+3. Check the membership when a members-only screen opens:
+
+   ```js
+   var memberSubscriptions = null; // every subscription from the last check
+   var shownSubscriptionId = null; // the subscription the #manage button opens
+   var canSubscribe = false; // the paywall shows, after a successful check
+   // Checkout completed or is pending: until the new subscription shows up,
+   // finding nothing means "still confirming", never the paywall
+   var justSubscribed = false;
+   var planBeforeCheckout = null; // the newest plan subscription before that checkout
+   var latestCheck = null; // the newest check: only its answer changes the screen
+
+   // The member's newest subscription to this plan with one of these statuses,
+   // or with any status when none are given. Subscriptions to other plans, or
+   // without the plan tag, don't count, and an empty plan name never matches.
+   function findPlanSubscription(subscriptions, statuses) {
+     return subscriptions.filter(function (subscription) {
+       return !!PLAN.name && !!subscription.metadata &&
+         subscription.metadata.plan === PLAN.name &&
+         (!statuses || statuses.indexOf(subscription.status) !== -1);
+     })[0];
+   }
+
+   // trialing counts whatever PLAN.trialDays says: trialDays only builds the
+   // checkout, and changing it must not lock out members already in a trial
+   function isMembershipActive(subscriptions) {
+     return !!findPlanSubscription(subscriptions, ['active', 'trialing']);
+   }
+
+   // Subscribe works only once step 1's customer and a successful check are both
+   // in and the paywall shows: an earlier click could skip the trial check, or
+   // charge a member who already has the plan
+   function updateSubscribe() {
+     if (subscribeButton) {
+       subscribeButton.disabled = !(memberCustomer && canSubscribe);
+     }
+   }
+
+   function handleMembershipError(error) {
+     // No Subscribe without a successful check
+     canSubscribe = false;
+     updateSubscribe();
+
+     if (error && error.status === 401) {
+       // Nobody is signed in with an email data source login or SAML2. Google,
+       // Microsoft and Apple sign-ins don't count.
+       showSignIn();
+       return;
+     }
+
+     // The check couldn't run, for example a network or Stripe error. That doesn't
+     // mean the member has no subscription: offer a retry, not the paywall.
+     console.error('Could not check the membership:', Fliplet.parseError(error));
+     showRetry();
+   }
+
+   // Shows the screen for these subscriptions
+   function showMembershipFrom(subscriptions) {
+     var active = findPlanSubscription(subscriptions, ['active', 'trialing']);
+     var pastDue = findPlanSubscription(subscriptions, ['past_due']);
+     var incomplete = findPlanSubscription(subscriptions, ['incomplete']);
+     var stopped = findPlanSubscription(subscriptions, ['unpaid', 'paused']);
+     var newest = findPlanSubscription(subscriptions); // any status, ended ones too
+
+     memberSubscriptions = subscriptions;
+     shownSubscriptionId = null;
+     canSubscribe = false;
+
+     // The new subscription has shown up, even one Stripe has already ended, so
+     // the usual screens apply again. One from before the checkout doesn't count.
+     if (active || (newest && (!planBeforeCheckout || newest.id !== planBeforeCheckout.id))) {
+       justSubscribed = false;
+     }
+
+     if (active) {
+       shownSubscriptionId = active.id;
+       showMembersArea();
+     } else if (pastDue) {
+       // A renewal failed and Stripe is retrying it. Show the #manage button from step 4.
+       shownSubscriptionId = pastDue.id;
+       showUpdateCard('Your payment failed. Update your card to keep your membership.');
+     } else if (incomplete) {
+       // The first payment is processing, or it failed. Stripe ends a failed one
+       // by itself within 23 hours (incomplete_expired), and the paywall then
+       // shows again. Not the paywall now: subscribing again would start a second one.
+       showPending('Your payment is being confirmed. A bank payment can take a few days.');
+     } else if (justSubscribed) {
+       showPending('We are still confirming your membership.');
+     } else if (stopped) {
+       // Stripe stopped collecting a renewal (unpaid), or a trial ended without a
+       // card (paused). The paywall, with the #manage button from step 4 next to
+       // Subscribe, so the member can update their card on that subscription.
+       shownSubscriptionId = stopped.id;
+       canSubscribe = true;
+       showPaywall({ manage: true });
+     } else {
+       // No subscription to this plan, or only ended ones (canceled, incomplete_expired)
+       canSubscribe = true;
+       showPaywall();
+     }
+
+     updateSubscribe();
+   }
+
+   // Shows the screen for a check once it answers, unless a newer check has
+   // started: a slow older answer could bring the paywall back for a member who
+   // has the plan. No Subscribe while a check runs, for the same reason.
+   function showResultOf(check) {
+     latestCheck = check;
+     canSubscribe = false;
+     updateSubscribe();
+
+     return check.then(function (subscriptions) {
+       if (check === latestCheck) {
+         showMembershipFrom(subscriptions);
+       }
+     }, function (error) {
+       if (check === latestCheck) {
+         handleMembershipError(error);
+       }
+     });
+   }
+
+   function showMembership() {
+     return showResultOf(Fliplet.Payments.Customers.getSubscriptions());
+   }
+
+   // Optional: showPending shows its message with this "Check again" button, as
+   // a native app has no refresh
+   var checkAgainButton = document.querySelector('#check-again');
+
+   if (checkAgainButton) {
+     checkAgainButton.addEventListener('click', function () {
+       showMembership();
+     });
+   }
+
+   showMembership();
+   ```
+
+   `getSubscriptions()` reads the signed-in member's subscriptions from Stripe on every call, from every Stripe customer with their email, so renewals, failed payments and cancellations show as soon as Stripe records them. Check it when a members-only screen opens, rather than saving the answer in a data source or on the device, where it goes stale.
+
+   The `plan` tag tells the check which subscriptions are this membership, whether you price it with `price_data` or a Price ID. Checkout puts it in `subscription_data.metadata`, which Stripe copies to the subscription; a `plan` in the top-level `metadata` stays on the checkout session, and the check never sees it. With several plans, give each its own name and accept the names that grant access to the screen. With several tiers, leave plan switching off in Stripe's billing portal settings: a switch keeps the old `plan` metadata. Subscriptions sold before you added the tag don't carry it, so their members would see the paywall: add `plan` to them in Stripe before the new check goes live. If they were sold with catalog Price IDs, you can instead keep a fixed list of the Price IDs each plan was sold with, and treat a subscription whose item's `price.id` is on a plan's list as that plan's subscription. Subscriptions sold with `price_data` need the tag, because Stripe made a new Price for every checkout.
+
+   The plan name must be unique across your Stripe account, not just the project: `getSubscriptions()` reads every subscription the member has on the account, so two projects using the same keys and the same plan name would let each other's members in. Pick it once, as a readable part plus a random ending such as `monthly-membership-k7q2x`. With a products data source, store it in its own `Plan` column on the product's row, never in the product's name, which can be edited; without one, keep it in the code, as `PLAN.name` does here. Never change a plan's `Plan` value. To retire a plan while members still pay for it, mark its row as retired instead of deleting it, so the check still accepts it. A copied project keeps the plan name; give the copy a new one if it sells separately.
+
+   Subscriptions sold through a Payment Link or the Stripe Dashboard count only when they carry the same `plan` metadata and the Stripe customer's email matches the member's sign-in email exactly, capital letters included. For a Payment Link, set `plan` once in the link's own [subscription metadata](https://docs.stripe.com/api/payment-link/create#create_payment_link-subscription_data-metadata) (`subscription_data.metadata`), which Stripe copies to every subscription the link creates, and add it by hand to subscriptions sold before that.
+
+   The billing portal shows one Stripe customer's subscriptions. The #manage button passes the ID of the subscription the screen shows, so the portal opens the customer that holds that subscription, even when the member has subscriptions on several Stripe customers. In Stripe's billing portal settings, don't let customers change their email: the membership is found by the sign-in email, so a changed email in Stripe would no longer match it.
+
+   The check only decides what the screen shows: it runs in the member's browser.
 
 4. Let members manage or cancel the subscription:
 
    ```js
-   document.querySelector('#manage').addEventListener('click', function () {
-     Fliplet.Payments.Customers.openBillingPortal().then(function () {
-       // The member has returned from Stripe's billing portal
+   // Optional: the Manage or "Update your card" button
+   var manageButton = document.querySelector('#manage');
+
+   if (manageButton) {
+     manageButton.addEventListener('click', function () {
+       // The subscription the screen shows: the portal opens its Stripe customer
+       Fliplet.Payments.Customers.openBillingPortal({ subscription: shownSubscriptionId }).then(function () {
+         // Back from the portal, where the member may have updated their card or canceled
+         return showMembership();
+       }).catch(function (error) {
+         // For example, nobody is signed in (401) or the portal settings aren't saved in Stripe
+         console.error('Could not open the billing portal:', Fliplet.parseError(error));
+         showMessage('The billing portal could not open. Please try again.');
+       });
      });
-   });
+   }
    ```
 
-**Verification:** the subscription appears under the customer in Stripe, and `isMembershipActive()` resolves with `true` once the `customer.subscription.created` event arrives.
+**Verification:** the subscription appears under the customer in Stripe with `plan` in its metadata, and after checkout the members area opens within the 20-second wait.
 
 **Common pitfalls:**
 
-- `Customers.create()` rejects with a 401: the member isn't signed in with a login `fliplet-payments` recognizes. A Studio account doesn't count.
-- `isMembershipActive()` stays `false`: the webhook endpoint is missing the subscription events.
+- `Customers.create()` rejects with a 401: nobody is signed in with an email data source login or SAML2. Google, Microsoft and Apple sign-ins, and Studio accounts, don't count.
+- The paywall shows after paying: the `plan` metadata is missing, or is in the top-level `metadata` instead of `subscription_data.metadata`. It isn't the payment method: a [delayed method](https://docs.stripe.com/billing/subscriptions/overview#delayed-payment-confirmation) such as a bank debit either leaves the subscription `incomplete` while the payment processes, and the screen shows "Your payment is being confirmed", or makes it `active` straight away. Stripe's [SEPA Direct Debit guide](https://docs.stripe.com/billing/subscriptions/sepa-debit) says a subscription "can become `active` while its first payment is still processing".
 - The billing portal fails to open: its settings haven't been saved in Stripe.
 
 ## API reference
@@ -826,6 +1022,18 @@ Requires an end user signed in with a login `fliplet-payments` recognizes:
 
 Google, Microsoft, Apple and other OAuth sign-ins, and Studio accounts, don't count. Otherwise it rejects with `401` ("Please sign in to manage billing"). For a guest checkout, pass `customer_email` to `Checkout.create()` instead.
 
+### `Customers.getSubscriptions()`
+
+Resolves with the signed-in end user's Stripe [subscriptions](https://docs.stripe.com/api/subscriptions/object), read from Stripe when you call it: newest first, every status included (`active`, `trialing`, `past_due`, `canceled` and the rest). Requires the same sign-in as `Customers.create()`. It covers every Stripe customer whose email matches the sign-in email exactly, capital letters included, so subscriptions started outside the project on the same Stripe account are included, and resolves with `[]` when there are none. Use it to decide access: it doesn't depend on webhook events arriving, or arriving in order. A rejection means the check couldn't run (no sign-in, a network or Stripe error), not that the user has no subscription.
+
+```js
+Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
+  subscriptions.forEach(function (subscription) {
+    console.log(subscription.id, subscription.status, subscription.cancel_at_period_end);
+  });
+});
+```
+
 ### `Customers.getLogs(options)`
 
 Resolves with the stored Stripe webhook events for the signed-in end user's Stripe customer. Requires the same sign-in as `Customers.create()`. Resolves with `[]` when that user has no Stripe customer yet.
@@ -834,7 +1042,7 @@ Resolves with the stored Stripe webhook events for the signed-in end user's Stri
 - `offset` (Number, default 0)
 - `where.type` (String, optional): one Stripe event type, such as `customer.subscription.updated`
 
-Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results come oldest received first. Stripe can deliver events out of order, so that isn't always the order they happened, and `createdAt` is when Fliplet received the event. Only events your webhook endpoint subscribes to are stored. See the [membership example](#a-monthly-membership-for-signed-in-members) for working out a subscription's state.
+Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results come oldest received first. Stripe can deliver events out of order, so that isn't always the order they happened, and `createdAt` is when Fliplet received the event. Only events your webhook endpoint subscribes to are stored. Use logs to show a history, not to decide whether a subscription is active now: use `Customers.getSubscriptions()` for that.
 
 ```js
 Fliplet.Payments.Customers.getLogs({
@@ -848,9 +1056,13 @@ Fliplet.Payments.Customers.getLogs({
 });
 ```
 
-### `Customers.openBillingPortal()`
+### `Customers.openBillingPortal(options)`
 
-Opens Stripe's billing portal for the signed-in end user's Stripe customer. Requires the same sign-in as `Customers.create()`, a Stripe customer created first with `Customers.create()`, and portal settings saved in Stripe. Resolves when the user returns to the project.
+Opens Stripe's billing portal for the signed-in end user's Stripe customer that holds their current subscription, or their newest Stripe customer when they have none. The portal shows that one customer's subscriptions. Requires the same sign-in as `Customers.create()`, a Stripe customer created first with `Customers.create()`, and portal settings saved in Stripe. Resolves when the user returns to the project.
+
+- `subscription` (String, optional): the ID (`sub_…`) of one of the user's subscriptions, such as the one the screen shows. The portal opens the Stripe customer that holds it, even a canceled one, so the user can reach its invoices. An ID that isn't one of the user's own subscriptions is ignored.
+
+Without `subscription`, when the user's subscriptions are on several customers, an `active` or `trialing` one comes first, then `past_due`, then `unpaid` or `paused`, then `incomplete`, the newest first within each. Ended subscriptions (`canceled`, `incomplete_expired`) don't count there. The server only ever picks among the signed-in user's own customers.
 
 ## Troubleshooting
 
@@ -859,7 +1071,9 @@ Opens Stripe's billing portal for the signed-in end user's Stripe customer. Requ
 | Checkout rejects with a Stripe message such as "Received unknown parameter" | Your Stripe account's API version doesn't accept that option | Check the option in the [Stripe API reference](https://docs.stripe.com/api/checkout/sessions/create) for your account's version, or leave it out |
 | Checkout rejects with a `403` | The row named by `client_reference_id` isn't the buyer's, or `flPurchaseToken` is missing or wrong | Send the row's own `ownershipTokenColumn` value as `flPurchaseToken` |
 | Checkout rejects with "Payments have not been configured for this app" | No keys are saved for this project, for example in a copied project | Save keys with `Configuration.update()` |
-| `Customers.create()`, `getLogs()` or `openBillingPortal()` rejects with a `401` | Nobody is signed in with a login `fliplet-payments` recognizes | Use a data source login that validates by email, or SAML2, or use `customer_email` for guests |
+| `Customers.create()`, `getSubscriptions()`, `getLogs()` or `openBillingPortal()` rejects with a `401` | Nobody is signed in with an email data source login or SAML2. Google, Microsoft and Apple sign-ins don't count | Send the user to sign in, with a data source login that validates by email or with SAML2. For guests, use `customer_email` |
+| A membership shows inactive right after paying | The `plan` metadata is missing, or is in the top-level `metadata` of `Checkout.create()` | Put the plan name in `subscription_data.metadata.plan` |
+| A member who paid through a Payment Link shows inactive | The subscription has no `plan` metadata, or the email on the Stripe customer differs from the sign-in email (capital letters count) | Set `plan` once in the Payment Link's `subscription_data.metadata`, which Stripe copies to every subscription the link creates, and add it by hand to subscriptions already sold. Or correct the email on the customer in Stripe |
 | The checkout window doesn't open and the promise rejects with `paymentIncomplete` | The browser blocked the pop-up because checkout didn't start straight from a click | Do slow work before the click, so the handler only calls `Checkout.create()` |
 | The order row stays unpaid | Payment recording refused the payment | Read the `app.billing.notRecorded` entry in the project's audit log |
 | Stripe shows failed webhook deliveries | The saved signing secret is from another endpoint or mode | Save the signing secret of this endpoint with `Configuration.updateSigningSecret()` |
