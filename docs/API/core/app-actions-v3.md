@@ -1229,7 +1229,7 @@ Set `auditPolicy` to control what Fliplet writes to future audit logs for a V3 a
 
 Before previewing a policy or saving it on an action, call the list endpoint on the target API, `GET /v3/apps/:appId/actions?limit=1`. Proceed only when the response contains top-level `auditPolicySupported: true`.
 
-Pass an `auditPolicy` object to `create()` or `update()`. Each update that includes a policy object replaces the saved policy, so include both sides if you want to keep rules on both payload and result. A missing side or an empty rule object leaves that side eligible for logging. Paths in `payload` start at `context.payload`. Paths in `result` start at the value returned by `execute()`, inside the server response's `data` field.
+Pass an `auditPolicy` object to `create()` or `update()`. Each update that includes a policy object replaces the saved policy, so include both sides if you want to keep rules on both payload and result. A missing side or an empty rule object leaves that side eligible for logging. For `payload` selectors, `$` is `context.payload`. For `result` selectors, `$` is the value `execute()` returns. Include a `data` property in a result selector only if `execute()` returns an object with that property. The audit response wraps the projected result in `data` for display.
 
 | Rule | What the audit log stores |
 |------|---------------------------|
