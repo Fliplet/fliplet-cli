@@ -14,7 +14,7 @@ Namespace methods manage source metadata and settings. They differ from connecti
 
 Use these methods in an authorized Studio or management integration context. Ordinary app-user access rules do not grant source administration. Available sources and metadata depend on the current app, organization and caller permissions. To implement app record CRUD, use [reading data](reading-data.md) and [writing data](writing-data.md).
 
-Source columns are field names, not a typed schema. `accessRules` configure app operations; source-user roles configure Studio users' source permissions. [App authentication](../v3/auth.md) owns `connection.sendValidation(data)` and `connection.validate(data)`, including their inputs and responses. `validate` refreshes the cached user session after successful validation.
+Source columns are field names, not a typed schema. `accessRules` configure app operations; source-user roles configure Studio users' source permissions. To sign app users in with an emailed code or link, use [sign in with email](../fliplet-session.md#sign-in-with-email). `connection.sendValidation(data)` and `connection.validate(data)` are older calls kept for existing apps; [app authentication](../v3/auth.md#older-calls-sendvalidation-and-validate) owns their inputs and responses. `validate` refreshes the cached user session after successful validation.
 
 ## List sources
 
