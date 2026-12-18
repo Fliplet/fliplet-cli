@@ -35,5 +35,5 @@ If you're using Fliplet Automated App Build system with an Apple Enterprise acco
 
 ---
 
-[Back to home](README)
+[Back to home](/)
 {: .buttons}

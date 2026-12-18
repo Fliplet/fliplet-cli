@@ -169,9 +169,9 @@ Given two Data Sources as follows:
 
 | Email             | OrganizationID | Full name   | Bio         |
 |-------------------|----------------|-------------|-------------|
-| alice@example.org | AAPL-0123      | (Encrypted) | (Encrypted) |
-| bob@example.org   | GOOG-0789      | (Encrypted) | (Encrypted) |
-| john@example.org  | AAPL-0123      | (Encrypted) | (Encrypted) |
+| <!--email_off-->alice@example.org<!--/email_off--> | AAPL-0123      | (Encrypted) | (Encrypted) |
+| <!--email_off-->bob@example.org<!--/email_off-->   | GOOG-0789      | (Encrypted) | (Encrypted) |
+| <!--email_off-->john@example.org<!--/email_off-->  | AAPL-0123      | (Encrypted) | (Encrypted) |
 
 Create a **login component** bound to the users Data Source. Then, add the following **hook** to fetch the **user's organization key** from the organizations Data Source when the user logs in. This key will be set as encryption/decryption key for the user:
 

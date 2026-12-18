@@ -79,5 +79,5 @@ fliplet publish
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}

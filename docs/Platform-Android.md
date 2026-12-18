@@ -41,5 +41,5 @@ Please ensure you avoid putting it on screens that can go back to screens you do
 
 ---
 
-[Back to home](README)
+[Back to home](/)
 {: .buttons}

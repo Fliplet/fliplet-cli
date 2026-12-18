@@ -363,7 +363,8 @@
           <main id="main" class="main-content">
             <div class="project-name">{{ page.title }}</div>
 
-            {{ content }}
+            {% comment %}Keep Cloudflare from rewriting addresses inside code examples.{% endcomment %}
+            {{ content | replace: '<code', '<!--email_off--><code' | replace: '</code>', '</code><!--/email_off-->' }}
           </main>
         </div>
         <aside id="toc">
