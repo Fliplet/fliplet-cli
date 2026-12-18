@@ -321,5 +321,5 @@ Please note that these versions have limited support for newer Fliplet features.
 
 ---
 
-[Back to home](README)
+[Back to home](/)
 {: .buttons}

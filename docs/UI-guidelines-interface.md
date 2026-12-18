@@ -348,5 +348,5 @@ $('.help').on('click', function () {
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}

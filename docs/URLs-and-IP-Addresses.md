@@ -134,7 +134,7 @@ These IPs are static and will not change without prior notice. If you need to wh
 
 ### Additional domains and IPs for emails sent by Fliplet Studio and Apps
 
-If you need to whitelist inbound emails to your infrastructure received from system@fliplet.com, please consider whitelisting the following domains:
+If you need to whitelist inbound emails to your infrastructure received from <!--email_off-->system@fliplet.com<!--/email_off-->, please consider whitelisting the following domains:
 
 - Canadian customers: `ca.email.fliplet.com` and `ca-alt1.email.fliplet.com`
 - European customers: `eu.email.fliplet.com` and `eu-alt1.email.fliplet.com`
