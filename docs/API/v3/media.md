@@ -92,11 +92,13 @@ const contents = await Fliplet.Media.Files.getContents(uploaded.id, {
 });
 ```
 
-If your organization has media encryption enabled, wrap the URL with `Fliplet.Media.authenticate()` before using it so the auth token is attached:
+For an image displayed by the Fliplet runtime, use `Fliplet.Media.authenticate(uploaded.url)` to supply media credentials when needed.
 
 ```js
 document.getElementById('photo').src = Fliplet.Media.authenticate(uploaded.url);
 ```
+
+If an email client, link preview or external site needs to retrieve an intentionally public asset, use the [public media endpoint](/REST-API/fliplet-media#read-a-public-file-without-credentials). Test the final URL without credentials before using it. A screen that appears before sign-in can still use the runtime's media credentials.
 
 ## Full example: capture → upload → display
 
@@ -129,7 +131,7 @@ document.getElementById('add-photo').addEventListener('click', async function ()
 
 - Capture with `Fliplet.Media.capture()`, then store the returned `File` with `Fliplet.Media.Files.upload()`.
 - Handle the `capture()` rejection (cancel / no camera) with a user-facing fallback.
-- Display uploaded images via `uploaded.url`, resizing with `getContents()` and authenticating with `Fliplet.Media.authenticate()` when needed.
+- Display uploaded images in the app via `Fliplet.Media.authenticate(uploaded.url)` and use `getContents()` for resized images.
 
 **DON'T**
 

@@ -279,7 +279,7 @@ Content-Type: multipart/form-data
 }
 ```
 
-**Anonymous reading from `/public/`** — No login required. The rule uses `"allow": "all"`:
+**Reading files in `/public/`**. The folder's `"allow": "all"` read rule includes signed-out visitors.
 
 ```js
 // JS API — list files in the public folder
@@ -289,12 +289,13 @@ Fliplet.Media.Folders.get({ folderId: 1 }).then(function (response) {
 ```
 
 ```plaintext
-// REST API — read file contents directly
-GET /v1/media/files/9/contents/welcome.pdf
-// No auth token needed — the rule grants public read access
+// REST API — read the public PDF without credentials
+GET /v1/media/files/9/contents/public
 
 // Response: file stream (200 OK)
 ```
+
+See [Read a public file without credentials](/REST-API/fliplet-media#read-a-public-file-without-credentials) for supported files and hostname requirements.
 
 #### API calls that fail
 
