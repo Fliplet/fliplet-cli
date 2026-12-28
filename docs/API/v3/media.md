@@ -1,6 +1,6 @@
 ---
 title: "V3 media"
-description: Capture or select a photo and upload files in V3 apps with Fliplet.Media — capture() to take or pick a photo (web + native) and Files.upload() to store it and get a URL back.
+description: Capture or select photos and upload files in V3 apps with Fliplet.Media. Display stored media using the app's file access rules.
 type: guide
 tags: [js-api, v3, media]
 v3_relevant: true
@@ -13,7 +13,7 @@ capabilities: [capture photo, take photo, camera, photo, image, photo library, g
 
 # V3 media
 
-The `fliplet-media` package does two things in a V3 app, both the same on **web and native**: it **captures or selects a photo** with `Fliplet.Media.capture()`, and it **stores files** with `Fliplet.Media.Files.upload()`. `capture()` only *acquires* an image — you then `upload()` it to get back a URL you display in your own screen. The two steps are separate on purpose: capture the image, decide what to do with it, then store it.
+The `fliplet-media` package does two things in a V3 app, both the same on **web and native**: it **captures or selects a photo** with `Fliplet.Media.capture()`, and it **stores files** with `Fliplet.Media.Files.upload()`. `capture()` only *acquires* an image — you then `upload()` it to get the media file ID for display in your app. The two steps are separate on purpose: capture the image, decide what to do with it, then store it.
 
 This guide covers capturing a photo, uploading any file, displaying a stored image, and the full capture → upload → display flow.
 
@@ -73,15 +73,16 @@ const files = await Fliplet.Media.Files.upload({
 });
 
 const uploaded = files[0];
-// uploaded.id  — the media file ID
-// uploaded.url — the URL you display or store in a data source
+// Store uploaded.id if the app needs to display this file later.
 ```
 
 `upload()` accepts any file type, so this is also how you store an **attached** audio or video file. Fliplet scans uploads for viruses and auto-resizes large images (both dimensions capped at `3840px`).
 
 ## Displaying a stored image
 
-Use `uploaded.url` with the app's media authentication helper to display the stored image. For an image resized or converted by the server, use `Fliplet.Media.Files.getContents()`.
+To display an uploaded image under the app's file security rules, build the ordinary `/v1/media/files/{fileId}/contents` URL from the returned ID and the app's regional API host. Pass it to `Fliplet.Media.authenticate()` when you display the image, as shown in the full example. The helper applies the runtime's media credentials and handles CDN and custom domains. The upload response's `url` can point directly at storage, where the helper leaves it unchanged.
+
+Use `Fliplet.Media.Files.getContents()` to fetch the contents with server-side resizing or conversion.
 
 ```js
 // A 960px-wide WebP instead of the full-size original
@@ -92,15 +93,11 @@ const contents = await Fliplet.Media.Files.getContents(uploaded.id, {
 });
 ```
 
-For an image displayed by the Fliplet runtime, use `Fliplet.Media.authenticate(uploaded.url)` to supply media credentials when needed.
-
-```js
-document.getElementById('photo').src = Fliplet.Media.authenticate(uploaded.url);
-```
-
 If an email client, link preview or external site needs to retrieve an intentionally public asset, use the [public media endpoint](/REST-API/fliplet-media#read-a-public-file-without-credentials). Test the final URL without credentials before using it. A screen that appears before sign-in can still use the runtime's media credentials.
 
 ## Full example: capture → upload → display
+
+Run this example in an app that can persist uploads. To test the stored image, use a published app. The SDK can return a sample file in development mode.
 
 ```js
 await Fliplet.require.lazy.chain('fliplet-media');
@@ -119,9 +116,11 @@ document.getElementById('add-photo').addEventListener('click', async function ()
   const data = new FormData();
   data.append('file', file, file.name);
 
-  const files = await Fliplet.Media.Files.upload({ data: data });
+  const [uploaded] = await Fliplet.Media.Files.upload({ data: data });
+  const apiOrigin = Fliplet.Env.get('originalRegionalApiUrl') || Fliplet.Env.get('regionalApiUrl');
+  const contentsUrl = new URL(`/v1/media/files/${uploaded.id}/contents`, apiOrigin);
 
-  img.src = Fliplet.Media.authenticate(files[0].url);
+  img.src = Fliplet.Media.authenticate(contentsUrl.href);
 });
 ```
 
@@ -131,7 +130,7 @@ document.getElementById('add-photo').addEventListener('click', async function ()
 
 - Capture with `Fliplet.Media.capture()`, then store the returned `File` with `Fliplet.Media.Files.upload()`.
 - Handle the `capture()` rejection (cancel / no camera) with a user-facing fallback.
-- Display uploaded images in the app via `Fliplet.Media.authenticate(uploaded.url)` and use `getContents()` for resized images.
+- For app display, authenticate the ordinary contents URL derived from the stored file ID. Use `getContents()` to fetch resized image contents.
 
 **DON'T**
 
