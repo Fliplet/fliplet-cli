@@ -301,7 +301,7 @@ See [Read a public file without credentials](/REST-API/fliplet-media#read-a-publ
 
 #### API calls that fail
 
-When a media API call with valid credentials is denied by a file security rule, the API returns **401** with a `file.access` error.
+When file security is enforced, a direct file request or upload with valid credentials that a rule denies returns **403 Forbidden** with a `file.access` error. An authenticated media endpoint returns **401 Unauthorized** when it cannot authenticate the request.
 
 ```json
 {
@@ -314,23 +314,25 @@ In the JS API, the promise is rejected with this error.
 
 [Data source denials](/Data-source-security#queries-that-fail) return HTTP 400.
 
-**Carol trying to read `/engineering/` files** — Carol is logged in (Role: User, Department: Marketing). The admin rule does not match (wrong role), and the department rule does not match (Marketing ≠ Engineering):
+**Carol trying to download `/engineering/architecture.pdf`**. Carol is logged in as a Marketing user. She matches neither the admin nor the Engineering rule.
 
 ```js
-// JS API — Carol tries to read a file from engineering
-Fliplet.Media.Folders.get({ folderId: 2 }).catch(function (error) {
+// JS API — Carol requests the contents of architecture.pdf
+Fliplet.Media.Files.getContents(10).catch(function (error) {
   // error: "You do not have permission to access this file"
 });
 ```
 
 ```plaintext
 // REST API equivalent
-GET /v1/media?folderId=2
-Auth-token: <Carol's app token>
+GET /v1/media/files/10/contents
+Auth-token: <Carol's signed-in app session token>
 
-// Response (401 Unauthorized):
+// Response (403 Forbidden):
 { "error": "file.access", "message": "You do not have permission to access this file" }
 ```
+
+When Carol lists the folder with `Fliplet.Media.Folders.get({ folderId: 2 })` or `GET /v1/media?folderId=2`, the request returns **200 OK** and omits files she cannot read.
 
 **Bob trying to upload to `/engineering/`** — Bob is logged in (Role: User, Department: Engineering). He can read files, but the only rule granting `create` access requires Role: Admin:
 
@@ -347,10 +349,10 @@ Fliplet.Media.Files.upload({
 ```plaintext
 // REST API equivalent
 POST /v1/media/files?folderId=2
-Auth-token: <Bob's app token>
+Auth-token: <Bob's signed-in app session token>
 Content-Type: multipart/form-data
 
-// Response (401 Unauthorized):
+// Response (403 Forbidden):
 { "error": "file.access", "message": "You do not have permission to create files here" }
 ```
 
