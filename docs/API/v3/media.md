@@ -81,7 +81,7 @@ const uploaded = files[0];
 
 ## Displaying a stored image
 
-Point an `<img>` at `uploaded.url`. To serve a smaller, converted version instead of the original, ask the server to transform it with `Fliplet.Media.Files.getContents()`:
+Use `uploaded.url` with the app's media authentication helper to display the stored image. For an image resized or converted by the server, use `Fliplet.Media.Files.getContents()`.
 
 ```js
 // A 960px-wide WebP instead of the full-size original
