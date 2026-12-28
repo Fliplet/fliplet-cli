@@ -27,7 +27,7 @@ Secure files and folders in your Fliplet apps with access rules and custom JavaS
 
 ## Security rules
 
-Access to files and folders is secured via the **File Security** section in Fliplet Studio. Rules control who can read, create (upload), update, and delete files — enforced server-side for all app token requests. Rules can be configured through the Studio UI wizard without writing any code.
+Use **File Security** in Fliplet Studio to control who can read, create (upload), update, and delete files. The API applies these rules to app token requests and checks read access for public file downloads.
 
 Key behaviors:
 
@@ -35,9 +35,9 @@ Key behaviors:
 - **First-match wins** — rules are evaluated top to bottom; the first rule that grants access is used and evaluation stops. If no rules match, access is denied
 - **Inheritance chain** — rules are resolved by walking up the resource hierarchy until rules are found:
   1. The file or folder's own rules
-  2. Parent folder → grandparent folder → … (up the folder tree)
-  3. The app's root media access rules (final fallback)
-  4. No rules found anywhere → access denied
+  2. The nearest ancestor folder with rules, skipping deleted folders
+  3. The owning app's root media rules, or the owning organization's root media rules for media without an owning app
+  4. Access is denied if none of these sources supplies rules.
 
   A resource with its own rules **completely replaces** inherited rules (no merging). The system uses only the first set of rules it finds in this chain.
 - **Action-based** — rules specify which operations they permit: `read`, `create`, `update`, `delete`
@@ -281,15 +281,17 @@ Content-Type: multipart/form-data
 
 **Reading files in `/public/`**. The folder's `"allow": "all"` read rule includes signed-out visitors.
 
+Inside the app, the SDK uses the app's credentials to list the folder, even before a visitor signs in.
+
 ```js
-// JS API — list files in the public folder
 Fliplet.Media.Folders.get({ folderId: 1 }).then(function (response) {
   // response.files contains welcome.pdf
 });
 ```
 
+Outside the app, a consumer can download the public PDF without credentials.
+
 ```plaintext
-// REST API — read the public PDF without credentials
 GET /v1/media/files/9/contents/public
 
 // Response: file stream (200 OK)
@@ -299,7 +301,7 @@ See [Read a public file without credentials](/REST-API/fliplet-media#read-a-publ
 
 #### API calls that fail
 
-When a request is denied, the API responds with HTTP status **401** and a JSON error body (note: [Data Source denials](/Data-source-security#queries-that-fail) return HTTP 400 instead):
+When a media API call with valid credentials is denied by a file security rule, the API returns **401** with a `file.access` error.
 
 ```json
 {
@@ -309,6 +311,8 @@ When a request is denied, the API responds with HTTP status **401** and a JSON e
 ```
 
 In the JS API, the promise is rejected with this error.
+
+[Data source denials](/Data-source-security#queries-that-fail) return HTTP 400.
 
 **Carol trying to read `/engineering/` files** — Carol is logged in (Role: User, Department: Marketing). The admin rule does not match (wrong role), and the department rule does not match (Marketing ≠ Engineering):
 
@@ -350,15 +354,12 @@ Content-Type: multipart/form-data
 { "error": "file.access", "message": "You do not have permission to create files here" }
 ```
 
-**Anonymous trying to read `/engineering/` files** — No login. Neither rule matches: the admin rule requires a user session, and the department rule requires a logged-in user with a matching department:
+**Anonymous trying to download `/engineering/architecture.pdf`**. Both rules require a signed-in user, so the public contents endpoint returns **404**.
 
 ```plaintext
-// REST API
-GET /v1/media/files/10/contents/architecture.pdf
-// No auth token
+GET /v1/media/files/10/contents/public
 
-// Response (401 Unauthorized):
-{ "error": "file.access", "message": "You do not have permission to access this file" }
+// Response (404 File not found)
 ```
 
 ## Private media files and app bundles

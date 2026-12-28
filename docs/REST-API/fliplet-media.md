@@ -221,7 +221,11 @@ https://us.api.fliplet.com/v1/media/files/123/contents/public
 
 Use the file's numeric ID and regional API host. A read rule limited to specific apps can match only on the appropriate enabled custom domain, where the API can identify the app. Use the exact lowercase path without a filename or trailing slash. Send no credentials.
 
-The API evaluates the file's [effective read rules](/File-security#security-rules) as a signed-out visitor on every request. It returns `200 OK` with the original file when anonymous read is allowed and the file is eligible. It returns `404 File not found` when access is denied, the file is missing or ineligible, or the file cannot be served. A cookie or token cannot grant access through this endpoint. Cached responses must be revalidated before reuse.
+The API evaluates the file's [effective read rules](/File-security#security-rules) as a signed-out visitor on every request. A cookie or token cannot grant access through this endpoint.
+
+- `200 OK` streams the original file when anonymous read is allowed and the file is eligible.
+- `304 Not Modified` confirms that a cached file is unchanged and still eligible for anonymous read. Caches must revalidate before reusing a response.
+- `404 File not found` means access was denied or the file is missing or ineligible.
 
 Supported types include raster images such as PNG and JPEG, PDF, fonts, and common audio and video formats. SVG, HTML, CSS, JavaScript, JSON and credential files are excluded. For resizing, format conversion or quality settings, use the ordinary contents endpoint with appropriate credentials.
 
