@@ -16,6 +16,7 @@ on:
     paths:
       - 'docs/**/*.md'
       - 'docs/bin/**'
+      - 'docs/mcp-worker/**'
       - 'docs/_config.yml'
       - 'docs/_redirects'
       - 'docs/package.json'
@@ -58,3 +59,10 @@ jobs:
 
       - name: Validate doc frontmatter (strict)
         run: npm run check:docs
+
+      - name: Test docs search against the regenerated index
+        working-directory: docs/mcp-worker
+        run: |
+          npm ci
+          npm test
+          npm run typecheck

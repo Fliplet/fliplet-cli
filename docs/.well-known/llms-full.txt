@@ -30988,7 +30988,8 @@ These are independent message fields:
 The shared mailer starts with `Fliplet <system@fliplet.com>` and `Reply-To: no-reply@fliplet.com`. The final sender can change through the organization or app custom-domain settings:
 
 - When a message uses the default or another trusted Fliplet sender, a selected verified custom domain replaces the From address with its default email **and replaces `from_name` with the organization name**, even when the message explicitly supplied `from_name`.
-- In that default-sender branch, the first eligible organization custom email domain is selected before the app custom domain fallback. Organization custom email domains are subject to plan eligibility. Domain and DNS verification must both be successful. Not every sending flow supplies app context for an app-domain fallback.
+- If the plan supports organization email domains, Fliplet checks the first configured domain. A pending domain blocks the override, even if a later domain or the app domain is verified. Both domain and DNS verification must succeed.
+- If there is no organization domain to check, Fliplet can use the app domain when the sending flow supplies an app ID. Communicate can supply this ID. Sign-in, validation and password-reset emails do not use the app domain.
 - Explicit message headers are applied after system and custom-domain defaults. An explicit `headers['Reply-To']` therefore wins. Otherwise the selected custom domain uses `no-reply@<domain>`.
 - A custom `from_email` is validated separately. It is not a way to bypass domain verification. The current sign-in, legacy validation and Data Source hook send paths do not pass the user identity required for arbitrary custom From addresses. Use their supported template fields and configured domain defaults instead.
 

@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+/// <reference types="vite/client" />
 import { describe, it, expect } from "vitest";
+import index from "../../.well-known/llms.txt?raw";
 import { parseLlmsTxt } from "../src/llms.ts";
 import { searchDocs } from "../src/search.ts";
 
-const entries = parseLlmsTxt(readFileSync(new URL("../../.well-known/llms.txt", import.meta.url), "utf8"));
+const entries = parseLlmsTxt(index);
 
 describe("email configuration discovery in the generated index", () => {
   for (const query of [
