@@ -286,6 +286,12 @@ Response  (Status code: 201 Created):
 
 ### `PUT v1/data-sources/<dataSourceId>`
 
+When supplying `definition`, send the complete current definition with your changes merged into it. This endpoint replaces the definition rather than applying a nested patch. Read it first and preserve validation, hidden columns, session limits and unrelated settings. Supplying `hooks` replaces the hooks array, so preserve every unrelated hook and its events and conditions.
+
+For an authentication email edit, change only the required fields under `definition.validation.email.template`. Session idle timeout and maximum duration live at `definition.sessionIdleTimeoutMinutes` and `definition.sessionMaxDurationMinutes`. See [authentication email settings](../API/v3/auth#authentication-email-settings) and [Email configuration](../API/v3/email).
+
+Runtime tokens, including app, integration and App Action task tokens, cannot change an existing Data Source's hooks or locked definition settings: `validation`, `reviewerAccounts`, `login`, `exclude`, `include`, `masterDataSourceId`, `parentDataSourceIds`, `sessionMaxDurationMinutes` and `sessionIdleTimeoutMinutes`. Unchanged locked values are accepted, and omitted locked values are retained for token updates. They also cannot rename the Data Source, change its columns or app capabilities, or change offline bundling. Only integration tokens can update access rules, and script rules remain prohibited for all tokens. Use an authorized Studio user with permission to manage the Data Source for authentication or hook configuration changes. Do not put that user's credentials in app code.
+
 e.g. `v1/data-sources/123`
 
 Request body:

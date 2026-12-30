@@ -10,6 +10,8 @@ deprecated: false
 
 Use the Email Verification JS API to retrieve the component instance on a screen and trigger verification flows for a given email address.
 
+For V3 apps using `Fliplet.Session.sendSignInEmail()`, use the [email sign-in guide](../v3/auth#email-sign-in-link-and-code). This page describes the existing Email Verification component. For sender name, Reply-To and template configuration across both flows, see [Email configuration](../v3/email).
+
 ## Retrieve an instance
 
 Retrieves the email verification component instance available on the page.

@@ -116,6 +116,8 @@ Fliplet.User.getSubscriptionId().then(function (id) {
 
 ### Send an email
 
+Configure sender name with `payload.from_name` and the reply address with `payload.headers['Reply-To']`. Recipient entries in `payload.to` use `type: "to"`, `"cc"` or `"bcc"`. The hook renders string values throughout its payload against entry data. See [Email configuration](API/v3/email) for custom-domain precedence and differences from authentication templates. Preserve the hook's events and conditions when editing a message field.
+
 In addition to hook properties, configuring a hook to send emails support the following parameter:
 
 - `payload`: object with `to`, `html` and `subject` for the email; this supports **Handlebars** syntax for variable replacement in the values as shown in the first example below.

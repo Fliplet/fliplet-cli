@@ -16,7 +16,7 @@ Send email, SMS, push notifications, and share URLs from a Fliplet app using a s
 
 Use our APIs to send an email to one or more recipients. Note that this feature is rate limited and improper use will result in your account being flagged for suspension.
 
-**Custom Email Domains:** This API supports custom email domains. If you have configured a custom email domain for your organization, emails sent through this API will use your custom domain. To set up a custom email domain, see the [Custom email domain guide](https://help.fliplet.com/custom-email-domain/).
+For sender name, sender address, Reply-To and verified-domain precedence, see [Email configuration](v3/email#sender-name-sender-address-and-replies). A custom-domain default can replace an explicitly supplied sender name. Explicit Reply-To headers are preserved.
 
 Available options:
 
@@ -94,7 +94,7 @@ Fliplet.Communicate.sendEmail(_.extend({}, options));
 
 Use our APIs to send batch of emails to one or more recipients. Note that this feature is rate limited and improper use will result in your account being flagged for suspension.
 
-**Custom Email Domains:** This API supports custom email domains. If you have configured a custom email domain for your organization, emails sent through this API will use your custom domain. To set up a custom email domain, see the [Custom email domain guide](https://help.fliplet.com/custom-email-domain/).
+For sender name, sender address, Reply-To and verified-domain precedence, see [Email configuration](v3/email#sender-name-sender-address-and-replies). A custom-domain default can replace an explicitly supplied sender name. Explicit Reply-To headers are preserved.
 
 There will `emails` array of object with `{ options, data }` template compilation.
 

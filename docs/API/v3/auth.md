@@ -1,6 +1,6 @@
 ---
 title: "V3 Authentication Patterns"
-description: V3 authentication patterns for email/password login, session management, logout, and protected routes. Use these patterns when building authentication flows in V3 apps.
+description: "Email sign-in with sendSignInEmail, password login and reset, template settings, session idle timeout and maximum duration, logout and protected routes."
 type: guide
 tags: [js-api, v3, auth, sessions]
 v3_relevant: true
@@ -9,15 +9,65 @@ deprecated: false
 
 # V3 Authentication Patterns
 
-Authentication in V3 apps uses the `Fliplet.Session` API to authenticate users against a Data Source. This page covers email/password login, session checks, logout, forgot-password, and protected route patterns specific to V3 single-page apps.
+Authentication in V3 apps uses the `Fliplet.Session` API to authenticate users against a Data Source. This page covers email sign-in, email/password login, authentication email settings, session checks, logout, forgot-password and protected route patterns for V3 single-page apps.
 
-For SAML2/SSO configuration, use the SAML2 tab in App Settings (not code). For email verification (passwordless), see the [Email Verification docs](../components/email-verification). For the full Session API reference, see [Session JS APIs](../fliplet-session).
+For sender name, Reply-To, recipients and custom-domain precedence across email flows, see [Email configuration](email).
+
+For SAML2/SSO configuration, use the SAML2 tab in App Settings (not code). For passwordless login, use [email sign-in](#email-sign-in-link-and-code). Existing apps built with the Email Verification component can use its [component reference](../components/email-verification). For the full Session API reference, see [Session JS APIs](../fliplet-session).
 
 ## Prerequisites
 
-- A Data Source containing user records with at least `Email` and `Password` columns
+- A Data Source containing user records with an email column
+- A password column only when supporting email/password login
 - Security rules configured on the Data Source (see [Data Source Security](../../Data-source-security))
 - The `fliplet-datasources` dependency added to your app
+
+## Email Sign-In: Link and Code
+
+Email sign-in sends a six-character code and, when available, a sign-in link. It uses the login Data Source selected by `app.settings.signIn.dataSourceId` and its email validation configuration. It does not require a password column. Use the [authentication email settings](#authentication-email-settings) below to configure the shared template and expiry values.
+
+The following calls belong to separate login-screen events. Replace `dataSourceId` with the configured login Data Source ID.
+
+```js
+// Email form submission. A resolved request does not confirm delivery
+// or whether this address has an account.
+await Fliplet.Session.sendSignInEmail({
+  dataSourceId: dataSourceId,
+  email: emailInput.trim()
+});
+```
+
+After this resolves, show a code field, Resend and Change email. A rejected request stays on the email step. Verify the entered code with:
+
+```js
+const result = await Fliplet.Session.authorize({
+  passport: 'dataSource',
+  dataSourceId: dataSourceId,
+  email: emailInput.trim(),
+  code: codeInput.trim()
+});
+// result.entry is the authenticated Data Source entry.
+```
+
+On login-screen load, consume a pending link once, before restoring a session or showing the form:
+
+```js
+const pending = Fliplet.Session.getPendingSignIn();
+
+if (pending) {
+  const result = await Fliplet.Session.authorize({
+    passport: 'dataSource',
+    dataSourceId: pending.dataSourceId,
+    entryId: pending.entryId,
+    token: pending.token
+  });
+  // Continue with result.entry, then navigate to the signed-in route.
+}
+```
+
+`getPendingSignIn()` returns the pending object once and then `null`. The SDK consumes the link value from the page, so do not parse or store its token yourself. Handle failed code submissions with the same message and keep the address/code step available. A failed link returns to the email step with a generic request for a new email. Avoid exposing the server's detailed authentication error.
+
+Always support code entry. Native apps and web apps without an eligible published address receive code-only email. A link opens the published web app and works only in the browser session that requested it. A new email replaces the preceding code and link. A request for an unknown address can resolve successfully and send the no-account email.
 
 ## Email/Password Login
 
@@ -309,16 +359,42 @@ routes: [
 ]
 ```
 
+## Authentication Email Settings
+
+First identify the existing login flow: a sign-in screen using `Fliplet.Session.sendSignInEmail()` uses the sign-in endpoints and `app.settings.signIn`. A legacy code screen using `dataSource.sendValidation()` uses the validation endpoints. Both read the login Data Source's `definition.validation.email`, including its single shared email template. Changing that template can also change password-reset emails on that Data Source.
+
+| Setting | Stored at | Behavior |
+|---|---|---|
+| Sign-in email subject and body | `definition.validation.email.template.subject` and `.html` | Rendered server-side for a known account. Missing content uses the flow's default |
+| Email verification code sender name | `definition.validation.email.template.from_name` | Literal display name, subject to the [custom-domain override](email#sender-name-sender-address-and-replies) |
+| Reply address | `definition.validation.email.template.headers['Reply-To']` | Literal Reply-To address. Preserved over custom-domain defaults |
+| Account lookup and delivery columns | `definition.validation.email.matchColumn` and `.toColumn` | Identify the user row and primary recipient. Do not change these for a display-name edit |
+| Code expiry | `definition.validation.email.expire` | Minutes. Defaults to 10 and is capped at 10. A smaller positive value shortens it |
+| Sign-in link expiry | `app.settings.signIn.linkLifetimeMinutes` | Defaults to 10 minutes, clamped to 1–60. Separate from code expiry |
+| No-account email | `app.settings.signIn.noAccountTemplate` | `subject` and `html` only. No sender/header/recipient overrides |
+| Session idle timeout | `definition.sessionIdleTimeoutMinutes` | Minutes of inactivity allowed for the Data Source login session. Does not change code or link expiry |
+| Session maximum duration | `definition.sessionMaxDurationMinutes` | Maximum Data Source login session duration in minutes. Distinct from idle timeout |
+
+The app's `signIn` settings apply when `signIn.dataSourceId` matches the login Data Source. They select the sign-in route, allowed domains, account creation behavior and no-account template. They do not replace `definition.validation.email.template`. Legacy `sendValidation()` does not read `app.settings.signIn`. Configure positive session timeout values on the Data Source definition through an authorized configuration change, preserving the rest of the definition. These values are used when the login session is created.
+
+For known-account sign-in, subject and HTML can use {% raw %}`{{code}}`, `{{link}}`, `{{expire}}`, `{{expireDescription}}`, `{{linkExpireDescription}}`, `{{appName}}`, `{{appIcon}}`, `{{organisationName}}`, `{{email}}`{% endraw %} and the matched row's non-secret fields. Wrap link content in {% raw %}`{{#if link}}...{{/if}}`{% endraw %}: a code-only email is normal when a link cannot be issued. Keep the code and its expiry text even when a link is present. Legacy validation/reset renders the row fields plus code, expiry, app name and organization name, but does not supply a sign-in link. The no-account template receives only app name, app icon, organization name and recipient email.
+
+When updating a Data Source through REST, `definition` is replaced as a whole. Read it first, merge the requested fields, then send the complete definition. Runtime tokens cannot change authentication templates, session limits or hooks on an existing Data Source. See [Data Source configuration updates](../../REST-API/fliplet-datasources#update-a-data-source-attributes) for the update contract.
+
+Read and merge the existing template for a sender-only or Reply-To-only change. Preserve its subject, HTML and recipients. Keep unrelated definition and app settings. The [email configuration guide](email#authentication-templates-have-narrower-behavior) explains automatic recipients and why auth sender/header values do not interpolate variables.
+
 ## Forgot Password
 
-Password reset uses the existing Data Source validation APIs. Code generation, storage, email delivery, and verification all happen server-side. The client orchestrates the UI steps.
+For an app that already uses sign-in links, keep that sign-in flow and shared template when adding password reset. After the user signs in, use `Fliplet.Session.updateUserPassword()` with the configured password column. Do not replace its template with a code-only reset template.
+
+For an existing legacy validation-code flow, password reset uses the Data Source validation APIs. Code generation, storage, email delivery, and verification all happen server-side. The client orchestrates the UI steps.
 
 The flow uses three existing APIs:
 1. `dataSource.sendValidation()` — server generates a code, stores it, sends it via email
 2. `dataSource.validate()` — server verifies the code, marks the user as needing a password reset
 3. `Fliplet.Session.updateUserPassword()` — server updates the password
 
-**Do NOT build custom password reset logic.** These APIs handle code generation, expiry, and verification server-side. The client never sees the reset code.
+**Do NOT build custom password reset logic.** These APIs handle code generation, expiry, and verification server-side. The send response does not return the reset code. The user enters the code received by email.
 
 ### Forgot Password Screen (Vue SFC)
 
@@ -498,7 +574,7 @@ export default {
 | Step | Client calls | Server does |
 |---|---|---|
 | Send code | `dataSource.sendValidation({ type: 'email', where: { Email: '...' } })` | On success, generates code, stores on entry, sends email, returns 204. |
-| Verify code | `dataSource.validate({ type: 'email', where: { Email: '...', code: '...' }, requiresPasswordReset: true })` | Validates code, checks expiry (24h default), creates temporary session. |
+| Verify code | `dataSource.validate({ type: 'email', where: { Email: '...', code: '...' }, requiresPasswordReset: true })` | Validates code, checks expiry (10-minute default and cap), creates temporary session. |
 | Reset password | `Fliplet.Session.updateUserPassword({ newPassword, passwordColumn })` | Updates password column on data source entry, logs out user. |
 
 This is the same flow the V2 login widget uses. All security-critical operations (code generation, validation, password storage) happen server-side.
@@ -531,10 +607,12 @@ var session = await Fliplet.User.getCachedSession();
 
 ## Related
 
+- [Email configuration](email) — sender name, Reply-To, recipients, templates and custom-domain precedence across sending flows.
 - [V3 Routing](routing) — base path, route manifest, `resolveRoute`, and post-login redirect pattern.
 - [V3 App Bootstrap](app-bootstrap) — the three boot-HTML constraints every V3 app must satisfy.
 - [Session JS APIs](../fliplet-session) — full session API reference
 - [Login Component](../components/login) — V2 login component hooks
-- [Email Verification](../components/email-verification) — passwordless login flow
+- [Email sign-in](#email-sign-in-link-and-code) — V3 passwordless login with a code and optional link
+- [Email Verification component](../components/email-verification) — existing component-based verification flows
 - [Data Source Security](../../Data-source-security) — security rules for user data sources
 - [App Security](../../App-security) — app-level access control rules

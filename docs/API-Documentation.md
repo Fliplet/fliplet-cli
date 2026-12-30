@@ -85,6 +85,7 @@ These JS APIs falls into the most common category and almost all apps, component
   - [Audio Player](API/fliplet-audio-player) (`fliplet-audio-player`)
   - [Barcode](API/fliplet-barcode) (`fliplet-barcode`)
   - [Communicate](API/fliplet-communicate) (`fliplet-communicate`)
+  - [Email configuration](API/v3/email) — sender name, Reply-To, recipients and templates across flows
   - [Content](API/fliplet-content) (`fliplet-content`)
   - [Core](API/fliplet-core) (`fliplet-core`)
   - [CSV](API/fliplet-csv) (`fliplet-csv`)
