@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-12T15:49:21.313Z",
+  "generatedAt": "2026-12-30T08:32:35.138Z",
   "libraries": [
     {
       "package": "fliplet-analytics-spa",
@@ -275,32 +275,28 @@
       "package": "fliplet-payments",
       "namespace": "Fliplet.Payments",
       "title": "Fliplet.Payments",
-      "description": "Accept Stripe payments and checkout in Fliplet apps via Fliplet.Payments, with a products data source and webhook-driven order tracking.",
+      "description": "Take Stripe payments in Fliplet projects: prices your project works out, catalogs and subscriptions, through Stripe Checkout, recorded by webhook.",
       "docUrl": "https://developers.fliplet.com/API/fliplet-payments.md",
       "preloaded": false,
       "capabilities": [
         "payments",
         "stripe",
         "checkout",
+        "one-off payment",
         "subscription",
-        "recurring billing",
-        "billing",
-        "refund",
-        "webhook",
-        "price id",
-        "customer portal",
-        "payment intent",
+        "membership",
+        "ticket sales",
         "ecommerce",
         "order",
-        "product",
         "cart",
         "donation",
-        "payment fulfilment",
-        "client_reference_id",
-        "checkout.session.completed",
-        "purchase token"
+        "invoice",
+        "billing portal",
+        "webhook",
+        "payment recording"
       ],
-      "category": "commerce"
+      "category": "commerce",
+      "notes": "Price any amount with price_data, no Stripe products needed. Never put a Stripe secret key in project code, project settings, a data source or an App Action."
     },
     {
       "package": "fliplet-router",
