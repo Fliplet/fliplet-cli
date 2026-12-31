@@ -14,6 +14,8 @@ Compose email templates (subject, body, recipients, headers) in a reusable provi
 
 ## Overview
 
+This provider collects message options; the sending flow decides how they are used. See [Email configuration](../v3/email) for sender name, Reply-To, recipient and custom-domain behavior.
+
 The **Email provider** allows users to provide information for email templates such that emails can be sent via Fliplet's `Fliplet.Communicate.sendEmail()` JS API ([reference](../../API/fliplet-communicate.html#send-an-email)).
 
 ## Usage

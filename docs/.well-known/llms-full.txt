@@ -612,6 +612,7 @@ These JS APIs falls into the most common category and almost all apps, component
   - [Audio Player](API/fliplet-audio-player) (`fliplet-audio-player`)
   - [Barcode](API/fliplet-barcode) (`fliplet-barcode`)
   - [Communicate](API/fliplet-communicate) (`fliplet-communicate`)
+  - [Email configuration](API/v3/email) — sender name, Reply-To, recipients and templates across flows
   - [Content](API/fliplet-content) (`fliplet-content`)
   - [Core](API/fliplet-core) (`fliplet-core`)
   - [CSV](API/fliplet-csv) (`fliplet-csv`)
@@ -1653,6 +1654,8 @@ URL: https://developers.fliplet.com/API/components/email-verification.md
 # Email Verification component
 
 Use the Email Verification JS API to retrieve the component instance on a screen and trigger verification flows for a given email address.
+
+For V3 apps using `Fliplet.Session.sendSignInEmail()`, use the [email sign-in guide](../v3/auth#email-sign-in-link-and-code). This page describes the existing Email Verification component. For sender name, Reply-To and template configuration across both flows, see [Email configuration](../v3/email).
 
 ## Retrieve an instance
 
@@ -17001,7 +17004,7 @@ Send email, SMS, push notifications, and share URLs from a Fliplet app using a s
 
 Use our APIs to send an email to one or more recipients. Note that this feature is rate limited and improper use will result in your account being flagged for suspension.
 
-**Custom Email Domains:** This API supports custom email domains. If you have configured a custom email domain for your organization, emails sent through this API will use your custom domain. To set up a custom email domain, see the [Custom email domain guide](https://help.fliplet.com/custom-email-domain/).
+For sender name, sender address, Reply-To and verified-domain precedence, see [Email configuration](v3/email#sender-name-sender-address-and-replies). A custom-domain default can replace an explicitly supplied sender name. Explicit Reply-To headers are preserved.
 
 Available options:
 
@@ -17079,7 +17082,7 @@ Fliplet.Communicate.sendEmail(_.extend({}, options));
 
 Use our APIs to send batch of emails to one or more recipients. Note that this feature is rate limited and improper use will result in your account being flagged for suspension.
 
-**Custom Email Domains:** This API supports custom email domains. If you have configured a custom email domain for your organization, emails sent through this API will use your custom domain. To set up a custom email domain, see the [Custom email domain guide](https://help.fliplet.com/custom-email-domain/).
+For sender name, sender address, Reply-To and verified-domain precedence, see [Email configuration](v3/email#sender-name-sender-address-and-replies). A custom-domain default can replace an explicitly supplied sender name. Explicit Reply-To headers are preserved.
 
 There will `emails` array of object with `{ options, data }` template compilation.
 
@@ -18069,9 +18072,9 @@ Given two Data Sources as follows:
 
 | Email             | OrganizationID | Full name   | Bio         |
 |-------------------|----------------|-------------|-------------|
-| alice@example.org | AAPL-0123      | (Encrypted) | (Encrypted) |
-| bob@example.org   | GOOG-0789      | (Encrypted) | (Encrypted) |
-| john@example.org  | AAPL-0123      | (Encrypted) | (Encrypted) |
+| <!--email_off-->alice@example.org<!--/email_off--> | AAPL-0123      | (Encrypted) | (Encrypted) |
+| <!--email_off-->bob@example.org<!--/email_off-->   | GOOG-0789      | (Encrypted) | (Encrypted) |
+| <!--email_off-->john@example.org<!--/email_off-->  | AAPL-0123      | (Encrypted) | (Encrypted) |
 
 Create a **login component** bound to the users Data Source. Then, add the following **hook** to fetch the **user's organization key** from the organizations Data Source when the user logs in. This key will be set as encryption/decryption key for the user:
 
@@ -20803,310 +20806,419 @@ URL: https://developers.fliplet.com/API/fliplet-payments.md
 
 # `Fliplet.Payments`
 
-<section class="sides no-margin">
-  <div>
-    <p>Accept Stripe payments and checkout in Fliplet apps via <code>Fliplet.Payments</code>, with a products data source and webhook-driven order tracking.</p>
-    <p>Before you start, make sure you have signed up for a <a href="https://stripe.com/" target="_blank">Stripe account</a> on their website as it will be required in the very first steps of the integration.</p>
-  </div>
-  <div>
-    <div class="img" style="background-image:url('/assets/img/pay.svg')"></div>
-  </div>
-</section>
-
----
+`Fliplet.Payments` takes Stripe payments in your project. Fliplet creates the Stripe Checkout Session on its servers with your project's own Stripe keys, opens Stripe's hosted checkout page and can record each payment on a data source row from Stripe's webhook, so your project's code never holds a Stripe secret key.
 
 Dependency name: `fliplet-payments`
 
-## Data models and key concepts
+- [What you can build](#what-you-can-build)
+- [How it works](#how-it-works)
+- [Before you start](#before-you-start)
+- [Quick start: a one-off checkout](#quick-start-a-one-off-checkout)
+- [Handling the result](#handling-the-result)
+- [Recording payments on a data source row](#recording-payments-on-a-data-source-row)
+- [Test mode and going live](#test-mode-and-going-live)
+- [Worked examples](#worked-examples)
+- [API reference](#api-reference)
+- [Troubleshooting](#troubleshooting)
 
-Adding payments to your apps has the following four requirements:
+## What you can build
 
-1. An app is configured to use payments, including adding the required **settings and secrets** which are securely stored in our backend.
-2. You have created a Stripe account and configured the Fliplet webhook URL on their dashboard.
-3. A **Data Source** is created with a specific structure to manage the list of products you want the app users to be able to buy.
-4. **Custom code** is added in your app screen to let users buy the products and complete the **checkout process** using our simple JS APIs.
+Every scenario below uses the same call, `Fliplet.Payments.Checkout.create()`. Fliplet passes your options to Stripe's [Checkout Session create](https://docs.stripe.com/api/checkout/sessions/create) API, so anything Stripe's hosted checkout supports works here. Call it from a click handler, as in the [quick start](#quick-start-a-one-off-checkout).
 
-Optionally, an app can also configure **payment fulfilment** so Fliplet records a
-completed payment onto one of your data source rows from the Stripe webhook, rather
-than relying on the buyer's browser returning to your app. See
-[Recording a payment when the buyer's browser does not come back](#recording-a-payment-when-the-buyers-browser-does-not-come-back).
+### A price your project works out
 
----
-
-## Configuration
-
-To start setting up payments for your app, add `fliplet-payments` to your app or screen dependencies.
-
-### 1. Configure the payment settings
-
-An app must first configure its payment settings before users are able to buy products. Configuring the app is done by making a JS API or RESTful API request including the following information:
-
-- `provider`: `string` - the payment provider; we currently only support `stripe` as value
-- `providerPublicKey`: `string` - the [publisheable key from Stripe](https://dashboard.stripe.com/apikeys)
-- `providerPrivateKey`: `string` - the [secret key from Stripe](https://dashboard.stripe.com/apikeys)
-- `productsDataSourceId`: `number` - the ID of the Data Source listing the products your users can buy
-
-<p class="quote"><strong>Note:</strong> the following request must be made only once and from an authenticated Studio user. <strong>You can however call it at any time to update the configuration</strong>.</p>
+Such as a cart or a booking. **Recorded on a row:** yes. Fliplet checks the currency and a minimum amount, not each order's exact total.
 
 ```js
-// Run this once while logged in as a Studio user
-// to set up or update the configuration.
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: [{
+    quantity: 2,
+    price_data: {
+      currency: 'usd',
+      unit_amount: 30500, // smallest currency unit: 30500 = $305.00
+      product_data: { name: 'Full conference ticket' }
+    }
+  }]
+});
+```
+
+### Product catalog
+
+Products priced in Stripe, listed in a products data source. **Recorded on a row:** yes. Price IDs are different in test and live mode.
+
+```js
+// product is a row from Fliplet.Payments.Products.get()
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: [{ price: product['Price ID'], quantity: 1 }]
+});
+```
+
+### Subscription or membership
+
+**Recorded on a row:** the first payment only. To know whether a subscription is active, read it from Stripe with `Customers.getSubscriptions()`. `subscription_data.metadata.plan` names the plan on the subscription, so that check can tell it apart. See the [membership example](#a-monthly-membership-for-signed-in-members).
+
+```js
+// customer: from Customers.create() for the signed-in member
+Fliplet.Payments.Checkout.create({
+  mode: 'subscription',
+  customer: customer.id,
+  line_items: [{
+    quantity: 1,
+    price_data: {
+      currency: 'usd',
+      unit_amount: 1500, // $15.00 a month
+      recurring: { interval: 'month' },
+      product_data: { name: 'Monthly membership' }
+    }
+  }],
+  subscription_data: { metadata: { plan: 'monthly-membership-k7q2x' } }
+});
+```
+
+### Free trial on a subscription
+
+**Recorded on a row:** no. The trial's first payment is zero, and a zero total is never recorded. `Customers.getSubscriptions()` shows the subscription as `trialing`.
+
+```js
+Fliplet.Payments.Checkout.create({
+  mode: 'subscription',
+  customer: customer.id,
+  // A recurring Price from your Stripe Dashboard
+  line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }],
+  subscription_data: {
+    trial_period_days: 14,
+    metadata: { plan: 'monthly-membership-k7q2x' }
+  }
+});
+```
+
+### Donation or pay what you want
+
+**Recorded on a row:** yes, when the amount clears `minimumAmountTotal`. Convert the buyer's amount to the smallest currency unit.
+
+```js
+// The amount the buyer typed, in dollars, such as 25
+var amount = Number(document.querySelector('#donation-amount').value);
+
+if (amount > 0) {
+  Fliplet.Payments.Checkout.create({
+    mode: 'payment',
+    submit_type: 'donate', // Stripe's button reads "Donate"
+    line_items: [{
+      quantity: 1,
+      price_data: {
+        currency: 'usd',
+        unit_amount: Math.round(amount * 100), // $25 becomes 2500
+        product_data: { name: 'Donation' }
+      }
+    }]
+  });
+}
+```
+
+### Promo codes and tax
+
+**Recorded on a row:** yes. The minimum amount is checked after discounts. A 100% code completes checkout with a zero total, which is never recorded, so don't offer 100% codes on orders you record. Set up promo codes and Stripe Tax in your Stripe Dashboard first, in each mode.
+
+```js
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: lineItems,
+  allow_promotion_codes: true, // the buyer types a code on Stripe's page
+  automatic_tax: { enabled: true } // Stripe works out the tax
+});
+```
+
+### An invoice for a paid order
+
+**Recorded on a row:** yes. Stripe creates an invoice after the payment, and emails it when invoice emails are turned on in your Stripe settings.
+
+```js
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: lineItems,
+  customer_email: buyerEmail,
+  invoice_creation: { enabled: true }
+});
+```
+
+### Deposit, then the balance
+
+**Recorded on a row:** yes, per row. Run one checkout for each payment, each with its own order row.
+
+### Save a card for later
+
+`mode: 'setup'` saves a card in Stripe. **Recorded on a row:** no. There is no API to charge the saved card later.
+
+### What isn't supported
+
+`Fliplet.Payments` does not support these, so don't build around them:
+
+- Stripe's embedded or custom checkout (`ui_mode`). Only the hosted checkout page works.
+- Your own `success_url` or `cancel_url`. Fliplet sets both and brings the buyer back through the checkout window.
+- Refunds from the project. Refund in the Stripe Dashboard. Fliplet does not change the row back.
+- Sending a Stripe invoice that the customer pays later. To collect later, save the order unpaid and send the buyer a link to a screen that opens checkout for that row. The link must carry the order's ID and its [secret reference](#proving-the-buyer-owns-the-row), and the screen sends them as `client_reference_id` and `flPurchaseToken`. A guest can't read orders, so the screen can't look the reference up, and without it checkout is refused with a `403`.
+- Charging a saved card later, without the buyer present.
+- App Store or Google Play in-app purchases.
+
+## How it works
+
+1. Your screen calls `Fliplet.Payments.Checkout.create()` from a button click.
+2. Fliplet's server creates the Checkout Session in Stripe with your project's secret key.
+3. Stripe's hosted checkout opens in a new window (an in-app browser on mobile). The buyer pays there.
+4. The window closes and the promise settles. Fliplet asks Stripe how the checkout ended, so the result does not depend on the window reporting back.
+5. Stripe calls Fliplet's webhook. If you set up [payment recording](#recording-payments-on-a-data-source-row), Fliplet marks the order row paid, even when the buyer's browser has closed.
+
+**Open checkout straight from the click.** Browsers only open a window for a short time after a click, and `Checkout.create()` already makes two quick server calls before it opens one. Do slower work, such as loading products or saving the order, before the buyer clicks Pay, so the click handler only calls `Checkout.create()`.
+
+**What Fliplet sends to Stripe.** Everything you pass to `Checkout.create()` goes to Stripe as you sent it, with three exceptions. Fliplet sets `success_url` and `cancel_url` itself, removes `flPurchaseToken`, and replaces the `flFulfilment` and `flOrigin` keys in `metadata`.
+
+**Stripe API version.** Fliplet sends no `Stripe-Version` header, so every request uses the default API version of the Stripe account that owns the keys. You can see it in Stripe's Workbench. That version decides which options Stripe accepts. When Stripe rejects an option, its error message comes back as the `Checkout.create()` rejection. Webhook events use the API version set on the webhook endpoint. See [Stripe API versions](https://docs.stripe.com/api-versions).
+
+**One set of keys per project.** The keys are saved once for the project you edit in Studio. Studio preview and the published project use the same keys.
+
+Stripe references you will need:
+
+- [Checkout Session create](https://docs.stripe.com/api/checkout/sessions/create): every option `Checkout.create()` accepts
+- [The Checkout Session object](https://docs.stripe.com/api/checkout/sessions/object): what Stripe returns and sends in webhooks
+- [Event types](https://docs.stripe.com/api/events/types): the webhook events you can subscribe to
+- [Testing](https://docs.stripe.com/testing): test cards and failure scenarios
+
+## Before you start
+
+You need a [Stripe account](https://stripe.com/). Use test mode until checkout works end to end.
+
+In a V3 project, the AI builder's Stripe setup form does steps 2 and 3 for you: it saves the keys and the optional products data source, shows the webhook URL and saves the signing secret. You only add the endpoint in Stripe.
+
+### 1. Add the dependency
+
+Add `fliplet-payments` to your project or screen dependencies.
+
+### 2. Save your Stripe keys
+
+Save the keys with `Fliplet.Payments.Configuration.update()`, signed in to Studio as a user of the project's organization. The keys are stored in the organization's credentials for this project, never in the project's settings or code. Checkout works as soon as the keys are saved.
+
+<p class="warning">Run this from the browser console or a one-off script while signed in to Studio. Never put it in a screen: anyone using the project could read your secret key.</p>
+
+```js
+// Run once, signed in to Studio.
+// Get the keys from https://dashboard.stripe.com/apikeys (test mode first).
 Fliplet.Payments.Configuration.update({
   provider: 'stripe',
-
-  // Get these from https://dashboard.stripe.com/apikeys
-  providerPublicKey: 'pk_live_abcdef123456',  // Publisheable key
-  providerPrivateKey: 'sk_live_abcdef123456', // Secret key
-
-  productsDataSourceId: 123  // ID of the products data source
+  providerPublicKey: 'pk_test_51Hx...', // Publishable key
+  providerPrivateKey: 'sk_test_51Hx...', // Secret key
+  productsDataSourceId: 123 // Optional: only if you sell from a products data source
 }).then(function (result) {
-  // Configuration has been set successfully.
-  // Your app is almost ready to start checkout sessions.
-
-  console.log('Webhook URL to configure in Stripe', result.webhookUrl);
-  // result.webhookUrl must be configured on your payment provider,
-  // see the next section of the docs here below.
-  // Here's an example of what the URL looks like:
-  // https://api.fliplet.com/v1/billing/webhook/apps/8a85a2edc3f3a774ac06f
-
+  // Add this URL as a webhook endpoint in Stripe, see the next step.
+  // It looks like https://api.fliplet.com/v1/billing/webhook/apps/8a85a2edc3f3a774ac06f
+  console.log('Webhook URL:', result.webhookUrl);
 });
 ```
 
----
+Calling it again updates the fields you pass. Fields you leave out, such as `productsDataSourceId`, keep their saved values.
 
-### 2. Configure webhooks in the payment provider
+### 3. Add the webhook in Stripe
 
-Before you start accepting payments, webhooks must be set up in your payment provider to notify Fliplet about charges made from buying products and subscriptions.
+The webhook is what lets Fliplet [record payments on a row](#recording-payments-on-a-data-source-row) and store events for `Customers.getLogs()`.
 
-The previous JS API (`Fliplet.Payments.Configuration.update`) returns a `webhookUrl` in its promise callback which you should note down and add into Stripe:
+1. In Stripe, go to [Developers > Webhooks](https://dashboard.stripe.com/webhooks) and click **Add endpoint**.
+2. Paste the `webhookUrl` from the previous step into **Endpoint URL**.
+3. Select the events you need:
 
-1. Go to the [Developers > Webhooks](https://dashboard.stripe.com/webhooks) section in Stripe
-2. Click `Add endpoint`
-3. Add the value you got from `webhookUrl` in the `Endpoint URL` field. The value has a format similar to this URL: `https://api.fliplet.com/v1/billing/webhook/apps/8a85a2edc3f3a774ac06f`
-4. Choose the following events to be sent:
-    - `checkout.session.completed`
-    - `checkout.session.async_payment_succeeded`
-    - `customer.subscription.updated`
-    - `customer.subscription.deleted`
-    - `customer.subscription.created`
+   | Events | Needed for |
+   |---|---|
+   | `checkout.session.completed` and `checkout.session.async_payment_succeeded` | Recording payments on a row. `async_payment_succeeded` is the settlement of a delayed payment method, which can arrive minutes or days later |
+   | `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted` | A history of subscription changes through `Customers.getLogs()` |
 
-The two `checkout.session` events are what let Fliplet record a completed payment on
-its own, without depending on the buyer's browser coming back to your app. Enable both:
-`completed` covers the ordinary card path, and `async_payment_succeeded` is the
-settlement of a delayed payment method, which can arrive minutes or days later. An
-endpoint subscribed only to the `customer.subscription` events will never record a
-one-off checkout.
+   Every event Stripe sends is also stored for `Customers.getLogs()`. An endpoint with only the subscription events never records a one-off payment. `Customers.getSubscriptions()` reads Stripe directly and needs no webhook events.
 
-Fliplet does not act on `checkout.session.async_payment_failed`. If a delayed payment
-method fails after your screens have already marked a row as paid, that row is not
-reverted. Check this before you offer delayed methods such as SEPA Direct Debit or
-Klarna, and handle failed settlements yourself.
+   ![Stripe webhook](../assets/img/stripe-webhook.png)
 
-![Stripe webhook](../assets/img/stripe-webhook.png)
+4. Save the endpoint and copy its **Signing secret**:
 
+   ![Stripe signing secret](../assets/img/stripe-secret.png)
 
-Save changes to add the endpoint, then copy the value of the `Signing secret`:
+5. Save the signing secret, signed in to Studio:
 
-![Stripe webhook](../assets/img/stripe-secret.png)
+   ```js
+   // Run once, signed in to Studio.
+   Fliplet.Payments.Configuration.updateSigningSecret('whsec_...').then(function () {
+     // Stripe's webhook deliveries can now be verified.
+   });
+   ```
 
-Finally, configure your signing secret in the Fliplet app by running the following JS API as a logged in Studio user:
+Fliplet does not act on `checkout.session.async_payment_failed`. When a delayed payment method such as SEPA Direct Debit fails, the row stays unpaid. A payment that settles and is later disputed or refunded is not changed back.
+
+## Quick start: a one-off checkout
+
+This is the smallest checkout that works: a buyer pays $25.00 for one workshop ticket. It needs no products data source and no sign-in.
+
+The buyer's browser sends the amount, so treat it as what the buyer asked to pay, not as proof of payment. This example records nothing. Never mark an order paid from the page: set up [payment recording](#recording-payments-on-a-data-source-row) so Fliplet's webhook does it.
 
 ```js
-// Run this once while logged in as a Studio user
-// to set up or update the signing secret from Stripe.
-Fliplet.Payments.Configuration.updateSigningSecret('whsec_123abc').then(function () {
-  // Configuration has been set successfully.
-  // Your app is now ready to start checkout sessions.
+document.querySelector('#buy-ticket').addEventListener('click', function () {
+  var buyerEmail = document.querySelector('#email').value.trim();
+
+  Fliplet.Payments.Checkout.create({
+    mode: 'payment',
+    line_items: [{
+      quantity: 1,
+      price_data: {
+        currency: 'usd',
+        unit_amount: 2500, // smallest currency unit: 2500 = $25.00
+        product_data: { name: 'Workshop ticket' }
+      }
+    }],
+    // Optional. Stripe pre-fills it and sends its receipt there.
+    // Leave it out rather than sending an empty string, which Stripe rejects.
+    customer_email: buyerEmail || undefined
+  }).then(function (session) {
+    // Checkout completed. session.id is the Stripe Checkout Session ID.
+    showConfirmation(session.id);
+  }).catch(handleCheckoutError); // defined in "Handling the result" below
 });
 ```
 
-Once the webhook has been set up, you can start to configure your data source with the products you want to list.
+Leave out `payment_method_types`. Stripe then offers the payment methods turned on in your Stripe Dashboard.
 
----
+## Handling the result
 
-### 3. Configure the products
+**When the promise resolves**, the checkout completed. That is not always money in your account:
 
-Use the "App data" section of Fliplet Studio or the Data Sources JS APIs to manage a list of products for users to buy. Each product requires the following information:
+- A delayed payment method (bank debit, Klarna) completes before the money arrives.
+- A zero-total checkout, such as a 100% promo code or a free trial, completes without a payment.
+- `mode: 'setup'` completes without a payment.
 
-- Name: `string`
-- Price: `float`
-- Price ID: `string` - the ID or hash as found in your payment provider
+It resolves with the session as it was when checkout started: `id`, `currency`, `customer`, `customer_details` and `customer_email`. It does not include `amount_total` or `payment_status`, and `customer_details` is usually `null`. Show the confirmation from the order your page already holds.
 
-Here's an example Data Source containing a few products:
-
-| Name         | Description              | Price | Price ID                            |
-|--------------|--------------------------|-------|-------------------------------------|
-| Premium plan | A fancy premium plan     | 1.00  | price_1HAuW7JNczvHKhMA2lbd8xjs      |
-| Gold plan    | A even fancier gold plan | 2.50  | price_2HAuW7sNczvfKhMA2lbd1xjx      |
-
-Once you have set up one or more products you're ready to start accepting payments in your app.
-
----
-
-### 4. Add code to initiate a checkout session
-
-Our JS APIs allow your apps to read the list of products you have configured and then initiate a checkout process for one of your products.
-
-You want to first read the list of products, then let the user choose one (and its quantity) and then initiate a checkout session.
-
-These are the two JS APIs you need to use to achieve what has been described above:
-
-- `Fliplet.Payments.Products.get()` - fetch the list of products you have configured in the data source
-- `Fliplet.Payments.Checkout.create(options)` - initiate a checkout session to let the user buy a product
-
-Moreover, although not required it is recommended that you use the following JS API to create a customer on Stripe:
-
-- `Fliplet.Payments.Customers.create(options)` - create a customer (if it's existing then it just gets returned)
-
-Here's a full example to help you getting started:
+**When the promise rejects**, the reason tells you what happened. `T()` is Fliplet's translation function, available in every project. The rejection is the translated text, so compare against `T(...)`, not the key:
 
 ```js
-// Get the list of products
-Fliplet.Payments.Products.get().then(function (products) {
-
-  // Create or get a customer by email
-  return Fliplet.Payments.Customers.create({
-    email: 'john@example.org'
-  }).then(function(customer) {
-    // Save customer.id if required
-
-    // Initiate a checkout session to the payment provider
-    return Fliplet.Payments.Checkout.create({
-      // Options for the payment provider.
-      // Refer to the Stripe documentation for the list
-      // of available options you can use:
-      // https://stripe.com/docs/api/checkout/sessions/create
-      mode: 'payment',
-      payment_method_types: ['card'],
-      customer: customer.id,
-
-      // Specify the list of items
-      // https://stripe.com/docs/api/checkout/sessions/create#create_checkout_session-line_items
-      line_items: [
-        {
-          price: products[0]['Price ID'],
-          quantity: 1
-        },
-        {
-          price: products[1]['Price ID'],
-          quantity: 2
-        }
-      ]
-    }).then(function onCheckoutCompleted(session) {
-      // The checkout session has been completed.
-      // The user was successfully charged for the product.
-      //
-      // Resolves with the checkout session: id, currency, customer,
-      // customer_details and customer_email.
-      console.log(session.id);
-    }, function onCheckoutFailed(err) {
-      // The checkout did not complete. See "Telling a failed payment
-      // from an unfinished one" below before showing this to a buyer.
-    });
-  });
-});
+function handleCheckoutError(error) {
+  if (error === T('app.payments.error.paymentIncomplete')) {
+    // Stripe says the checkout ended without a payment. Nothing was charged.
+    // A blocked pop-up also lands here, because no Stripe page opened.
+    showMessage('Your payment was not completed. You can try again.');
+  } else if (error === T('app.payments.error.paymentPending')) {
+    // Fliplet stopped watching before Stripe decided. The payment may still
+    // succeed, and the webhook records it if it does.
+    showMessage('Your payment is still being confirmed. Please do not pay again.');
+  } else {
+    // Checkout did not start: Stripe rejected an option, the order was
+    // refused (403), or the network failed. Log the cause for debugging.
+    console.error('Checkout could not start:', Fliplet.parseError(error));
+    showMessage('Checkout could not start. Please try again.');
+  }
+}
 ```
 
----
+Treat `paymentPending` differently from `paymentIncomplete`. Telling a buyer their card was not charged while the charge is still in flight is how a second charge happens.
 
-## Recording a payment when the buyer's browser does not come back
+## Recording payments on a data source row
 
-Everything in the example above runs in the buyer's browser. If that browser closes,
-loses its connection, or is put to sleep by the phone before Stripe's confirmation is
-handled, the payment succeeds in Stripe while your app never learns about it. The
-buyer is charged, their order stays pending, and nothing you can write in the page
-fixes it — the code that would react is in the page that has gone away.
+Everything in the quick start runs in the buyer's browser. If that browser closes, loses its connection or is put to sleep before Stripe's confirmation arrives, the payment succeeds in Stripe while your project never finds out. Payment recording fixes this: Fliplet marks the row paid from Stripe's webhook, whatever happens to the browser.
 
-Fliplet can record these payments for you from the Stripe webhook instead. Configure
-`paymentFulfilment` on the app and Fliplet will mark the row itself when Stripe
-confirms the payment.
+Recording works only for checkouts created with `Fliplet.Payments.Checkout.create()`. Fliplet marks each of those sessions when it creates them, and the webhook ignores any session without that mark. Sessions from Stripe Payment Links, the Stripe Dashboard or another integration are never recorded.
 
-This only covers checkout sessions created with `Fliplet.Payments.Checkout.create()`.
-Fliplet marks each of those sessions when it creates them, and the webhook ignores any
-session without that mark, including ones that set `client_reference_id`. Sessions
-from Stripe Payment Links, the Stripe Dashboard or another integration are never
-recorded.
+**Limits to know before you start:**
 
-`paymentFulfilment` is an **app setting**, and it takes this shape:
+- One currency per project, set by `expectedCurrency`.
+- `minimumAmountTotal` is one floor for the whole project, not the price of each order. Fliplet does not compare the amount paid with the order: a buyer who changes the amount in their browser can pay the floor for a more expensive order and still have it marked paid. Set the floor to your cheapest genuine order after any discount, and compare payments with orders in the Stripe Dashboard when amounts matter.
+- A zero total is never recorded, and neither is `mode: 'setup'`.
+- A subscription records its first payment only.
+- Details Stripe collects, such as a shipping address or phone number, stay in Stripe. Fliplet writes only the status and the Stripe IDs to the row.
 
-```js
+### The `paymentFulfilment` setting
+
+Recording is configured with the `paymentFulfilment` project setting:
+
+```json
 {
   "paymentFulfilment": {
     "dataSourceId": 123456,
     "statusColumn": "Payment Status",
     "paidValue": "Paid",
-
-    // Optional columns, filled only where the row leaves them blank
+    "expectedCurrency": "usd",
+    "minimumAmountTotal": 2500,
+    "ownershipTokenColumn": "Order Reference",
     "sessionColumn": "Stripe Session ID",
     "paymentIntentColumn": "Stripe Payment Intent ID",
     "customerColumn": "Stripe Customer ID",
-
-    // Required guards -- a target missing either will not fulfil
-    "expectedCurrency": "eur",
-    "minimumAmountTotal": 100,
-
-    // Runs the data source's own update hooks for the recorded payment.
-    // Off by default -- read "Update hooks" below before turning it on.
     "runUpdateHooks": false
   }
 }
 ```
 
-`expectedCurrency` and `minimumAmountTotal` (in the currency's smallest unit) are
-mandatory. A session in another currency, or one that collected less than
-`minimumAmountTotal`, will not mark a row paid.
+| Key | Required | Meaning |
+|---|---|---|
+| `dataSourceId` | Yes | The orders data source. It must belong to the project you edit in Studio |
+| `statusColumn` | Yes | The column Fliplet writes when the payment is confirmed |
+| `paidValue` | Yes | The value written to `statusColumn`, such as `Paid` |
+| `expectedCurrency` | Yes | Three-letter currency code. A payment in another currency is not recorded |
+| `minimumAmountTotal` | Yes | The smallest total that counts, in the currency's smallest unit (2500 = $25.00). Must be above 0 |
+| `ownershipTokenColumn` | For guest buyers | A column holding a secret per-row reference. See [Proving the buyer owns the row](#proving-the-buyer-owns-the-row) |
+| `sessionColumn`, `paymentIntentColumn`, `customerColumn` | No | Filled with Stripe's IDs, only where the row leaves them blank |
+| `runUpdateHooks` | No | Runs the data source's update hooks for the recorded payment. Off by default. See [Update hooks](#update-hooks) |
 
-`minimumAmountTotal` is **one minimum for the whole app**. Fliplet does not compare
-the amount charged with the price of the particular row being paid for. If your app
-sells more than one price, a checkout for the cheaper item can mark a row for the more
-expensive one as paid, as long as it clears the minimum. Set `minimumAmountTotal` to
-your lowest genuine price, and do not rely on it to protect higher-priced rows. Those
-need their own check that the amount paid matches the row.
+Without `dataSourceId`, `statusColumn` or `paidValue`, Fliplet treats the project as not recording payments and logs nothing.
 
----
+Your checkout must name the row with `client_reference_id`, as a string, and send the row's secret reference:
 
-### Update hooks
+```js
+// orderId and orderReference come from the order you saved before checkout
+Fliplet.Payments.Checkout.create({
+  mode: 'payment',
+  line_items: lineItems,
+  client_reference_id: String(orderId),
+  flPurchaseToken: orderReference // see "Proving the buyer owns the row"
+});
+```
 
-When `runUpdateHooks` is `true`, the webhook's write fires the data source's update
-hooks, such as confirmation emails or workflow calls. Your screens usually write the
-same row when the buyer returns from Stripe, and that write fires the same hooks. An
-update hook with no condition therefore runs twice: two confirmation emails, or a
-workflow called twice.
+A paid checkout without `client_reference_id` is not recorded, and Fliplet logs why (see [When a payment isn't recorded](#when-a-payment-isnt-recorded)).
 
-Before turning `runUpdateHooks` on, check every update hook on the data source. Each
-one should fire only on the change it cares about, for example when `Payment Status`
-becomes `Paid`, and be safe to run twice. Decide whether the webhook or your screens
-send the confirmation, not both.
+### What the data source needs
 
----
+- It belongs to the project you edit in Studio, not its published copy or another project.
+- `statusColumn` and every column you name exist. If the data source has no column list, a misspelled `statusColumn` is not caught: the value is written under the misspelled name and the real column stays unchanged.
+- Buyers may create rows but never mark them paid. Save each order with the status `Unpaid`, and make the insert rule `require` that value. `exclude` alone doesn't protect the status: bulk `append()` keeps excluded columns, while `require` checks every record. Exclude the status and Stripe columns from any update rule buyers have. Fliplet's webhook writes the paid value and the Stripe columns itself.
 
-### What the data source has to satisfy
+Security rules for an orders data source where guests buy and nobody reads orders back in the project:
 
-The data source you point at must belong to the **master app**, the one you edit in
-Studio. Fliplet will not write into a data source owned by any other app, including
-the app's own published copy or an unrelated app in the same organization.
-`statusColumn` must also be a real column on that data source. Fliplet only checks
-this when the data source has a column list. If the list is empty, a misspelled
-`statusColumn` is not caught: the value is written under that misspelled key and the
-real status column stays unchanged.
+```json
+[
+  {
+    "type": ["insert"],
+    "allow": "all",
+    "require": [{ "Payment Status": { "equals": "Unpaid" } }],
+    "exclude": ["Stripe Session ID", "Stripe Payment Intent ID", "Stripe Customer ID"]
+  }
+]
+```
 
-Both of these fail **silently from the app's point of view**: the payment is not
-recorded, no error reaches your screens, and the row is left exactly as it was. If
-payments stop being recorded after a change, check these before anything else.
+With these rules, `connection.insert()` resolves with the new row's `id` but not its data, because buyers can't read orders. Keep the values you need, such as the order reference, in your own variables.
 
-This matters most when an app is **copied**. The copy inherits `paymentFulfilment`
-verbatim, still pointing at the original app's data source, so nothing is recorded
-until you repoint `dataSourceId` at the copy's own data source. Checkout fails too, and
-that one is not silent: the row named by `client_reference_id` does not exist in the
-configured data source, so the ownership check refuses it with a `403`.
+An order is paid only when its status is your `paidValue`.
 
----
+### Proving the buyer owns the row
 
-### Setting it on the app
+`client_reference_id` arrives from the browser, and row IDs are sequential and easy to guess. Before creating the session, Fliplet checks that the buyer may pay for the row they named. Otherwise a buyer could pay against someone else's order and have it marked paid on their behalf.
 
-Save it with the RESTful API, against the **master app's ID** (the app you edit in
-Studio), authenticated as a Studio user with edit rights on that app. See
-[Saving settings](v3/app-settings#saving-settings) for how to make the request.
+The check passes in one of two ways:
+
+- **Access rules.** The buyer is signed in and the data source's rules let them update that row.
+- **A per-row secret.** Name a column with `ownershipTokenColumn` and send its value as `flPurchaseToken`. Use this for guests, and also for signed-in buyers when your rules don't grant them updates.
+
+Generate the secret when you create the row, with `crypto.getRandomValues()` as in the [event registration example](#an-event-registration). Avoid `crypto.randomUUID()`: older native-app WebViews and pages not served over HTTPS don't have it. The secret must be at least 16 characters (16 bytes). A shorter or blank value authorizes nothing. Fliplet removes `flPurchaseToken` before calling Stripe, so the secret never reaches a third party.
+
+If neither check passes, checkout is refused with a `403` and the buyer never reaches Stripe.
+
+<p class="warning">Saving <code>paymentFulfilment</code> turns on this check in Studio preview and in the published project at once, before any republish. It applies to every checkout that sends a numeric <code>client_reference_id</code>. If the project's screens don't send <code>flPurchaseToken</code> yet and its rules don't grant buyers an update, those checkouts start failing. A numeric <code>client_reference_id</code> that isn't a row of the orders data source is refused with a <code>403</code> too, so a project that already sends something else there, such as a member ID, breaks as soon as the setting is saved. Ship the token first, then turn on recording.</p>
+
+### Saving the setting
+
+Save `paymentFulfilment` with the REST API against the ID of the project you edit in Studio, signed in as a Studio user who can edit it. In a V3 project, the AI builder saves it for you. See [Saving settings](v3/app-settings#saving-settings).
 
 ```
 POST v1/apps/:masterAppId/settings
@@ -21118,213 +21230,647 @@ POST v1/apps/:masterAppId/settings
     "dataSourceId": 123456,
     "statusColumn": "Payment Status",
     "paidValue": "Paid",
-    "sessionColumn": "Stripe Session ID",
-    "paymentIntentColumn": "Stripe Payment Intent ID",
-    "customerColumn": "Stripe Customer ID",
-    "expectedCurrency": "eur",
-    "minimumAmountTotal": 100
+    "expectedCurrency": "usd",
+    "minimumAmountTotal": 2500,
+    "ownershipTokenColumn": "Order Reference"
   }
 }
 ```
 
-The endpoint returns a `403` for a published app's ID, so always use the master's.
+The endpoint returns a `403` for a published project's ID, so always use the ID of the project you edit in Studio. It replaces `paymentFulfilment` as a whole: always send the complete object. Sending only the fields you want to change deletes the rest.
 
-The request merges into the app's existing settings **at the top level only**: other
-settings are left alone, but `paymentFulfilment` itself is replaced as a whole. Always
-send the complete object. Sending only the fields you want to change deletes the rest,
-and a value without `expectedCurrency` and `minimumAmountTotal` stops fulfilment
-working.
+<p class="warning">Don't use <code>Fliplet.App.Settings.set()</code> for this. In a published project it targets the published copy, which the endpoint refuses with a <code>403</code>.</p>
 
-<p class="warning">Do not use <code>Fliplet.App.Settings.set()</code> for this. It saves to whichever app the code is running in. In a published app that is the published copy, which the endpoint refuses with a <code>403</code>. In Studio preview and Fliplet Viewer it makes no request at all: it only changes the settings held in the page, the promise resolves, and nothing is saved.</p>
+**Republish after every change.** Checkout reads the published project's copy of the setting, or the Studio project's when the project has never been published with one. The webhook always reads the Studio project's copy. If the two name different data sources, payments are not recorded, and each one logs `session carries no valid server-issued fulfilment binding`.
 
-#### Which copy of the setting is used
+When a project is copied, the copy has no Stripe keys: its checkout fails with "Payments have not been configured for this app" until you save keys for it. It gets its own webhook URL, so add a new endpoint in Stripe with its own signing secret, and point `paymentFulfilment` at the copy's own data source.
 
-Checkout and the webhook do not read the setting from the same app:
+### Update hooks
 
-- **Checkout** (the ownership check, `ownershipTokenColumn`, and the data source the
-  session is tied to) uses the **published app's** copy, which it receives when you
-  publish.
-- **The webhook** (the guards, `statusColumn`, `paidValue`, the optional columns and
-  `runUpdateHooks`) always uses the **master app's** copy. Changes to those fields
-  apply to the next payment, without republishing.
+With `runUpdateHooks` set to `true`, the webhook's write runs the data source's update hooks, such as a confirmation email.
 
-The two copies must name the same `dataSourceId`. Each session is tied to the data
-source the published app named at checkout, and the webhook ignores a session whose
-data source does not match the master's. If you change `dataSourceId` on the master and
-do not republish, every payment is **silently not recorded**. **Republish whenever you
-change `paymentFulfilment`**, so both copies stay the same.
+- If your screens also write the row when the buyer returns, the same hooks run again, so an update hook with no condition sends two emails. Make each update hook fire only on the change it cares about, for example when `Payment Status` becomes `Paid`, and decide whether the webhook or your screens send the confirmation.
+- A hook with a `triggers` list runs from the webhook only when that list includes `webhook`. Leave `triggers` out, or add `webhook`.
 
-`Fliplet.App.Settings.get('paymentFulfilment')` in the published app shows the
-checkout copy, not the one the webhook uses. To see the webhook's copy, read the master
-app's settings with `GET v1/apps/:masterAppId/settings`.
+Log-triggered App Actions see the webhook's write either way, as a `dataSource.entry.update` on the project the checkout was opened from.
 
-Which row gets marked is taken from `client_reference_id` on the checkout session, so
-your checkout call must set it:
+### When a payment isn't recorded
 
-```js
-Fliplet.Payments.Checkout.create({
-  mode: 'payment',
-  line_items: lineItems,
-  client_reference_id: entryId.toString()
-});
-```
+For a project with payment recording, Fliplet writes payment outcomes to the project's audit log. These entries hold IDs and the values that failed, never buyer details.
 
----
+| Log type | Meaning | `data` |
+|---|---|---|
+| `app.billing.recorded` | The row was marked paid. The row's ID is in the log's `dataSourceEntryId` | `sessionId`, `dataSourceId`, `statusColumn`, `paidValue`, `source` |
+| `app.billing.notRecorded` | The payment, or a webhook delivery, could not be written to a row | `reason`, plus `sessionId`, `entryId` and the values that failed when there is a session |
+| `app.billing.pending` | Checkout completed but a delayed payment method hasn't settled. Nothing to fix: it's recorded when the money arrives | `sessionId`, `entryId`, `paymentStatus`, `eventType` |
+| `app.billing.recordedWithout` | The row was marked paid but a follow-up step, such as log triggers, did not run | `step`, `reason`, `sessionId`, `entryId` |
 
-### Proving the buyer owns the row
+Common `reason` values and their fixes:
 
-`client_reference_id` arrives from the browser, and entry IDs are sequential and
-guessable. Fliplet therefore checks, before creating the session, that the caller is
-entitled to the row they named — otherwise a buyer could pay against someone else's
-order and have it fulfilled on their behalf.
+- `session currency does not match the configured currency`: change `expectedCurrency` or the checkout's `currency`.
+- `session amount is below the configured minimum`: lower `minimumAmountTotal` to your cheapest genuine order after discounts. A zero total can never be recorded.
+- `checkout did not set client_reference_id, so no row was named`: send `client_reference_id` with the checkout.
+- `statusColumn is not a column of the configured data source`: fix the column name.
+- `session carries no valid server-issued fulfilment binding`: the checkout did not come from `Checkout.create()` for this row, or `dataSourceId` changed without republishing.
+- `Stripe's webhook signature could not be verified; most often the saved signing secret belongs to another endpoint or mode`: save the signing secret of this endpoint, in the same mode as your keys.
+- `the webhook signing secret has not been saved for this project`: save it with `Configuration.updateSigningSecret()`.
+- `the Stripe keys have not been saved for this project`: save them with `Configuration.update()`.
+- `no such entry in the configured data source`: the row named by `client_reference_id` was deleted, or belongs to another data source.
+- `data source belongs to another app`: point `dataSourceId` at a data source of the project you edit in Studio.
+- `fulfilment is configured without expectedCurrency and minimumAmountTotal`: add both to `paymentFulfilment`.
+- `session mode cannot collect a payment`: `mode: 'setup'` saves a card and is never recorded.
 
-The check passes in either of two ways.
+Fliplet logs nothing for a payment the row had already recorded, such as a Stripe redelivery.
 
-**By the data source's access rules.** If your buyers sign in to the app, and the
-rules allow that user to update their own row, nothing further is needed.
-
-**By a per-row token.** Apps whose buyers have no account cannot satisfy any rule —
-with no identity there is nothing for `loggedIn` or a user rule to match. For those
-apps, name a column holding a per-row secret the buyer already has, such as a
-registration UUID or order reference:
+To read these entries, query the audit log of the project you edit in Studio, signed in as one of its editors. The audit log needs a paid plan. In a V3 project, the AI builder reads it for you.
 
 ```js
-{
-  "paymentFulfilment": {
-    // ...
-    "ownershipTokenColumn": "Registration Unique ID"
+// Run signed in to Studio. masterAppId is the ID of the project you edit.
+Fliplet.API.request({
+  url: 'v1/apps/' + masterAppId + '/logs',
+  method: 'POST',
+  data: {
+    where: { type: ['app.billing.notRecorded', 'app.billing.pending', 'app.billing.recorded'] },
+    order: [['createdAt', 'DESC']],
+    limit: 20
   }
-}
-```
-
-and present that value when creating the session:
-
-```js
-Fliplet.Payments.Checkout.create({
-  mode: 'payment',
-  line_items: lineItems,
-  client_reference_id: entryId.toString(),
-  flPurchaseToken: registrationUniqueId
+}).then(function (response) {
+  response.logs.forEach(function (log) {
+    console.log(log.createdAt, log.type, log.data.reason || '');
+  });
 });
 ```
 
-The stored value must be at least 16 bytes long (16 characters for plain ASCII values
-such as UUIDs). A short or blank column authorises nothing, or every row with an empty
-token would be claimable. `flPurchaseToken` is removed from the payload before it is forwarded to Stripe, so the secret is never
-handed to a third party. A `Fl-Purchase-Token` request header is accepted too, for
-callers that can set one.
+Every verified delivery from Stripe also writes an `app.billing` entry, which holds the event's data: the Stripe object, buyer details included. No `app.billing` entry for a payment means Stripe never delivered it or Fliplet rejected the delivery: look for an `app.billing.notRecorded` entry about the signing secret or keys, then check the endpoint's events and delivery attempts in Stripe.
 
-If neither route succeeds the checkout is refused with a `403`, and the buyer is never
-sent to Stripe.
+## Test mode and going live
 
-> **Enabling `paymentFulfilment` on an existing app turns this check on for the first
-> time.** If your app has an `ownershipTokenColumn` but its screens do not yet send
-> `flPurchaseToken`, and its access rules do not grant the buyer an update, every
-> checkout will start failing. Ship the token first, then enable fulfilment.
+The same code runs in test and live mode, because your keys never appear in it. Going live changes the saved keys, the webhook endpoint and, for a catalog, the Price IDs. Never write a second version of your checkout code for live mode.
 
----
+**Testing.** With test keys, pay with Stripe's test card `4242 4242 4242 4242`, any future expiry date and any CVC. No money moves. See [Testing](https://docs.stripe.com/testing) for declines and other scenarios.
 
-### Telling a failed payment from an unfinished one
+<p class="warning">Studio preview and the published project share one set of keys. Once live keys are saved, a checkout in Studio preview charges a real card.</p>
 
-When a checkout does not complete, the rejection carries one of two reasons, and they
-mean different things:
+**Going live.** In a V3 project, the AI builder runs its Stripe setup form again with your live values. Otherwise:
 
-- `app.payments.error.paymentIncomplete` — Stripe told us this checkout ended without
-  a payment. A verdict.
-- `app.payments.error.paymentPending` — we stopped watching before Stripe committed
-  either way. The absence of a verdict; the payment may still succeed.
+1. Save your live keys with `Configuration.update()`. This replaces the test keys.
+2. In Stripe's live mode, add a webhook endpoint with the same Fliplet URL and the same events. Live mode has its own endpoints.
+3. Save the live endpoint's signing secret with `Configuration.updateSigningSecret()`. Until you do, live deliveries fail and Stripe retries them, so payments made in between are recorded once the secret is saved, as long as Stripe is still retrying.
+4. For a catalog, update the products data source with the live Price IDs. Test and live Price IDs are different values for the same product.
+5. Turn off the test-mode endpoint in Stripe (Developers > Webhooks, in test mode, then the endpoint > Disable). It points at the same Fliplet URL, so once the live signing secret is saved its deliveries fail and show up as signature errors in the audit log.
+6. Repeat in live mode any Stripe setup you made in test mode, such as Prices, promo codes, Stripe Tax and billing portal settings.
 
-Treat them differently. Telling a buyer their card was not charged while the charge is
-still in flight is how a second charge happens. On `paymentPending`, tell the buyer the
-payment is still being confirmed and that they should not pay again — if the payment
-does go through, the webhook records it.
+`paymentFulfilment` doesn't change.
 
-Note also that a blocked pop-up surfaces as `paymentIncomplete`, because no Stripe page
-ever opened. If buyers report this without having seen a payment form, check the
-browser's pop-up blocker before looking at the payment itself.
+## Worked examples
 
----
+### An event registration
 
-## Advanced functionality
+**Goal:** guests register for an event, the project works out the price, and each paid order is marked `Paid` even if the buyer closes the browser.
 
-### Check if payments have been configured for an app
+**Prerequisites:** keys and a webhook with the checkout events ([Before you start](#before-you-start)), and the `fliplet-payments` dependency on the registration screen.
 
-Use the `Configuration.exists()` method to check whether payments have been configured for the app:
+**Steps:**
+
+1. Create an `Orders` data source with these columns: `Order Reference`, `Attendee Name`, `Email`, `Ticket`, `Total Cents`, `Payment Status` and `Stripe Session ID`.
+
+   Expected result: the columns appear in the data source.
+
+2. Set its security rules so guests can create unpaid orders but can't mark them paid:
+
+   ```json
+   [
+     {
+       "type": ["insert"],
+       "allow": "all",
+       "require": [{ "Payment Status": { "equals": "Unpaid" } }],
+       "exclude": ["Stripe Session ID"]
+     }
+   ]
+   ```
+
+   Expected result: an insert with `Payment Status` set to anything but `Unpaid`, including through `append()`, is refused.
+
+3. Save the setting against the project you edit in Studio, then republish:
+
+   ```json
+   {
+     "paymentFulfilment": {
+       "dataSourceId": 123456,
+       "statusColumn": "Payment Status",
+       "paidValue": "Paid",
+       "expectedCurrency": "usd",
+       "minimumAmountTotal": 8000,
+       "ownershipTokenColumn": "Order Reference",
+       "sessionColumn": "Stripe Session ID"
+     }
+   }
+   ```
+
+   `minimumAmountTotal` is the cheapest ticket, $80.00. A $305.00 order paid at $80.00 would still be marked `Paid`, so compare payments with orders in the Stripe Dashboard if that matters.
+
+4. Use one pricing function to show the price and to charge it:
+
+   ```js
+   // Prices in cents. One function for display and checkout,
+   // so what the buyer sees is what Stripe charges.
+   var PRICES = { full: 30500, singleDay: 24500, workshop: 8000 };
+
+   function priceFor(ticket) {
+     return PRICES[ticket];
+   }
+   ```
+
+5. Save the order when the buyer confirms their details, before showing the Pay button:
+
+   ```js
+   var pendingOrder = null; // { id, reference, ticket, email }
+
+   // 16 random bytes as 32 hex characters. crypto.getRandomValues works in
+   // every WebView; crypto.randomUUID is missing on older ones.
+   function newReference() {
+     return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) {
+       return ('0' + byte.toString(16)).slice(-2);
+     }).join('');
+   }
+
+   document.querySelector('#review').addEventListener('click', function () {
+     var ticket = document.querySelector('#ticket').value; // 'full', 'singleDay' or 'workshop'
+     var email = document.querySelector('#email').value.trim();
+     var reference = newReference(); // the buyer's secret
+
+     // offline: false, so the order is saved on the server before Pay is
+     // enabled. A queued offline insert has a temporary id that checkout
+     // can't record a payment against.
+     Fliplet.DataSources.connectByName('Orders', { offline: false }).then(function (orders) {
+       return orders.insert({
+         'Order Reference': reference,
+         'Attendee Name': document.querySelector('#name').value,
+         'Email': email,
+         'Ticket': ticket,
+         'Total Cents': priceFor(ticket),
+         'Payment Status': 'Unpaid' // the insert rule requires it
+       }, { offline: false });
+     }).then(function (row) {
+       // Buyers can't read orders, so the reply has the row's id but not its data.
+       pendingOrder = { id: row.id, reference: reference, ticket: ticket, email: email };
+       document.querySelector('#pay').disabled = false;
+     }).catch(function (error) {
+       console.error('Could not save the order:', Fliplet.parseError(error));
+       showMessage('We couldn\'t save your order. Check your connection and try again.');
+     });
+   });
+   ```
+
+   Expected result: a row appears in `Orders` with `Payment Status` set to `Unpaid`.
+
+6. Start checkout from the Pay button, with nothing slow before it:
+
+   ```js
+   document.querySelector('#pay').addEventListener('click', function () {
+     if (!pendingOrder) {
+       return;
+     }
+
+     Fliplet.Payments.Checkout.create({
+       mode: 'payment',
+       line_items: [{
+         quantity: 1,
+         price_data: {
+           currency: 'usd',
+           unit_amount: priceFor(pendingOrder.ticket),
+           product_data: { name: 'Spring Conference: ' + pendingOrder.ticket }
+         }
+       }],
+       customer_email: pendingOrder.email || undefined,
+       client_reference_id: String(pendingOrder.id),
+       flPurchaseToken: pendingOrder.reference
+     }).then(function () {
+       // Show the confirmation from what the page holds. The webhook marks
+       // the row paid, usually within seconds.
+       showConfirmation(pendingOrder.ticket, priceFor(pendingOrder.ticket));
+     }).catch(handleCheckoutError);
+   });
+   ```
+
+   Expected result: Stripe's checkout opens, and after paying the confirmation shows.
+
+7. Pay with the test card `4242 4242 4242 4242`.
+
+**Verification:**
+
+- In Studio, the order row shows `Payment Status` as `Paid` and a `Stripe Session ID`.
+- The project's audit log has an `app.billing.recorded` entry for the session.
+- Guests can only be tested on the published project: Studio preview always carries your Studio sign-in. Publish, then pay again in a private browser window and check that row too.
+
+**Common pitfalls:**
+
+- The row stays `Unpaid`: read the `app.billing.notRecorded` entry's `reason` in the audit log.
+- Checkout returns a `403`: `flPurchaseToken` is missing or doesn't match the row's `Order Reference`.
+- No `app.billing` entry at all: the webhook endpoint is missing the checkout events, or its deliveries are rejected (look for an `app.billing.notRecorded` entry about the signing secret).
+
+### A monthly membership for signed-in members
+
+**Goal:** a signed-in member subscribes to a monthly plan, the project shows whether the membership is active, and the member manages it in Stripe's billing portal.
+
+**Prerequisites:**
+
+- Keys saved for the project ([Before you start](#before-you-start)).
+- A sign-in that `fliplet-payments` recognizes: a data source login whose data source validates users by email, or SAML2. Google, Microsoft, Apple and other OAuth sign-ins don't count.
+- The billing portal turned on in Stripe's settings.
+
+**Steps:**
+
+Steps 1 to 3 are one script, and step 4 adds to it. Include the whole script on every screen that uses any of it: each step calls functions defined in the others. Buttons a screen doesn't have are skipped, so a members-only screen without them runs it too.
+
+1. Describe the plan once, for checkout and the membership check to share. Then create or find the member's Stripe customer when the screen loads, so the Subscribe click only opens checkout:
+
+   ```js
+   var PLAN = {
+     // Unique in your Stripe account and never changed: a readable part plus a
+     // random ending, chosen once. Make up your own ending for each plan; never
+     // reuse this example's. Never build it from the project's name or ID: a
+     // rename, or the draft and live projects having different IDs, would cut
+     // members off.
+     name: 'monthly-membership-k7q2x',
+     trialDays: 0, // for example 14, to sell a free trial. Only used at checkout.
+     price_data: {
+       currency: 'usd',
+       unit_amount: 1500, // $15.00 a month
+       recurring: { interval: 'month' },
+       product_data: { name: 'Monthly membership' }
+     }
+   };
+   var memberCustomer = null;
+
+   Fliplet.Payments.Customers.create({}).then(function (customer) {
+     memberCustomer = customer; // the Stripe customer for the signed-in member
+     updateSubscribe(); // defined in step 3
+   }).catch(function (error) {
+     // 401 when nobody is signed in with an email data source login or SAML2.
+     // Google, Microsoft and Apple sign-ins don't count.
+     console.error('Could not load the member:', Fliplet.parseError(error));
+   });
+   ```
+
+2. Subscribe from a button click, then wait for Stripe to confirm the membership. A new subscription stays `incomplete` for a moment after checkout, so the code checks every 2 seconds for up to 20 seconds:
+
+   ```js
+   // Checks now, then again every 2 seconds, up to checksLeft more times.
+   // Resolves with the subscriptions from the last check.
+   function waitForMembership(checksLeft) {
+     return Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
+       if (isMembershipActive(subscriptions) || checksLeft === 0) {
+         return subscriptions;
+       }
+
+       return new Promise(function (resolve) {
+         setTimeout(resolve, 2000);
+       }).then(function () {
+         return waitForMembership(checksLeft - 1);
+       });
+     });
+   }
+
+   // Optional: a screen without a Subscribe button skips this
+   var subscribeButton = document.querySelector('#subscribe');
+
+   if (subscribeButton) {
+     subscribeButton.addEventListener('click', function () {
+       // Not before step 1's customer and step 3's first check are both in
+       if (!memberCustomer || !canSubscribe) {
+         return;
+       }
+
+       // A second click would start a second subscription, so the button stays
+       // disabled unless checkout ends without one
+       canSubscribe = false;
+       updateSubscribe();
+       planBeforeCheckout = findPlanSubscription(memberSubscriptions);
+
+       // The plan name goes in subscription_data.metadata: Stripe copies it to the
+       // subscription. Top-level metadata stays on the checkout session.
+       var subscriptionData = { metadata: { plan: PLAN.name } };
+
+       // A free trial only for a member who never had this plan: step 3 keeps
+       // every subscription from the last check, ended ones included
+       if (PLAN.trialDays && memberSubscriptions && !findPlanSubscription(memberSubscriptions)) {
+         subscriptionData.trial_period_days = PLAN.trialDays;
+       }
+
+       Fliplet.Payments.Checkout.create({
+         mode: 'subscription',
+         customer: memberCustomer.id,
+         line_items: [{ quantity: 1, price_data: PLAN.price_data }],
+         // With a catalog, use a recurring Price ID instead of price_data:
+         // line_items: [{ price: 'price_1Q2w3E4r5T6y7U8i', quantity: 1 }],
+         subscription_data: subscriptionData
+       }).then(function () {
+         justSubscribed = true;
+         // Not "Payment received": a free trial takes no payment
+         showMessage('Confirming your membership…');
+
+         return showResultOf(waitForMembership(10)); // defined in step 3
+       }, function (error) {
+         if (error === T('app.payments.error.paymentPending')) {
+           // Stripe may still start the subscription: the pending screen, as
+           // after a completed checkout, never the paywall
+           justSubscribed = true;
+           showMembership();
+           return;
+         }
+
+         // Checkout ended without a subscription: the member can try again
+         canSubscribe = true;
+         updateSubscribe();
+         handleCheckoutError(error); // defined in "Handling the result"
+       });
+     });
+   }
+   ```
+
+3. Check the membership when a members-only screen opens:
+
+   ```js
+   var memberSubscriptions = null; // every subscription from the last check
+   var shownSubscriptionId = null; // the subscription the #manage button opens
+   var canSubscribe = false; // the paywall shows, after a successful check
+   // Checkout completed or is pending: until the new subscription shows up,
+   // finding nothing means "still confirming", never the paywall
+   var justSubscribed = false;
+   var planBeforeCheckout = null; // the newest plan subscription before that checkout
+   var latestCheck = null; // the newest check: only its answer changes the screen
+
+   // The member's newest subscription to this plan with one of these statuses,
+   // or with any status when none are given. Subscriptions to other plans, or
+   // without the plan tag, don't count, and an empty plan name never matches.
+   function findPlanSubscription(subscriptions, statuses) {
+     return subscriptions.filter(function (subscription) {
+       return !!PLAN.name && !!subscription.metadata &&
+         subscription.metadata.plan === PLAN.name &&
+         (!statuses || statuses.indexOf(subscription.status) !== -1);
+     })[0];
+   }
+
+   // trialing counts whatever PLAN.trialDays says: trialDays only builds the
+   // checkout, and changing it must not lock out members already in a trial
+   function isMembershipActive(subscriptions) {
+     return !!findPlanSubscription(subscriptions, ['active', 'trialing']);
+   }
+
+   // Subscribe works only once step 1's customer and a successful check are both
+   // in and the paywall shows: an earlier click could skip the trial check, or
+   // charge a member who already has the plan
+   function updateSubscribe() {
+     if (subscribeButton) {
+       subscribeButton.disabled = !(memberCustomer && canSubscribe);
+     }
+   }
+
+   function handleMembershipError(error) {
+     // No Subscribe without a successful check
+     canSubscribe = false;
+     updateSubscribe();
+
+     if (error && error.status === 401) {
+       // Nobody is signed in with an email data source login or SAML2. Google,
+       // Microsoft and Apple sign-ins don't count.
+       showSignIn();
+       return;
+     }
+
+     // The check couldn't run, for example a network or Stripe error. That doesn't
+     // mean the member has no subscription: offer a retry, not the paywall.
+     console.error('Could not check the membership:', Fliplet.parseError(error));
+     showRetry();
+   }
+
+   // Shows the screen for these subscriptions
+   function showMembershipFrom(subscriptions) {
+     var active = findPlanSubscription(subscriptions, ['active', 'trialing']);
+     var pastDue = findPlanSubscription(subscriptions, ['past_due']);
+     var incomplete = findPlanSubscription(subscriptions, ['incomplete']);
+     var stopped = findPlanSubscription(subscriptions, ['unpaid', 'paused']);
+     var newest = findPlanSubscription(subscriptions); // any status, ended ones too
+
+     memberSubscriptions = subscriptions;
+     shownSubscriptionId = null;
+     canSubscribe = false;
+
+     // The new subscription has shown up, even one Stripe has already ended, so
+     // the usual screens apply again. One from before the checkout doesn't count.
+     if (active || (newest && (!planBeforeCheckout || newest.id !== planBeforeCheckout.id))) {
+       justSubscribed = false;
+     }
+
+     if (active) {
+       shownSubscriptionId = active.id;
+       showMembersArea();
+     } else if (pastDue) {
+       // A renewal failed and Stripe is retrying it. Show the #manage button from step 4.
+       shownSubscriptionId = pastDue.id;
+       showUpdateCard('Your payment failed. Update your card to keep your membership.');
+     } else if (incomplete) {
+       // The first payment is processing, or it failed. Stripe ends a failed one
+       // by itself within 23 hours (incomplete_expired), and the paywall then
+       // shows again. Not the paywall now: subscribing again would start a second one.
+       showPending('Your payment is being confirmed. A bank payment can take a few days.');
+     } else if (justSubscribed) {
+       showPending('We are still confirming your membership.');
+     } else if (stopped) {
+       // Stripe stopped collecting a renewal (unpaid), or a trial ended without a
+       // card (paused). The paywall, with the #manage button from step 4 next to
+       // Subscribe, so the member can update their card on that subscription.
+       shownSubscriptionId = stopped.id;
+       canSubscribe = true;
+       showPaywall({ manage: true });
+     } else {
+       // No subscription to this plan, or only ended ones (canceled, incomplete_expired)
+       canSubscribe = true;
+       showPaywall();
+     }
+
+     updateSubscribe();
+   }
+
+   // Shows the screen for a check once it answers, unless a newer check has
+   // started: a slow older answer could bring the paywall back for a member who
+   // has the plan. No Subscribe while a check runs, for the same reason.
+   function showResultOf(check) {
+     latestCheck = check;
+     canSubscribe = false;
+     updateSubscribe();
+
+     return check.then(function (subscriptions) {
+       if (check === latestCheck) {
+         showMembershipFrom(subscriptions);
+       }
+     }, function (error) {
+       if (check === latestCheck) {
+         handleMembershipError(error);
+       }
+     });
+   }
+
+   function showMembership() {
+     return showResultOf(Fliplet.Payments.Customers.getSubscriptions());
+   }
+
+   // Optional: showPending shows its message with this "Check again" button, as
+   // a native app has no refresh
+   var checkAgainButton = document.querySelector('#check-again');
+
+   if (checkAgainButton) {
+     checkAgainButton.addEventListener('click', function () {
+       showMembership();
+     });
+   }
+
+   showMembership();
+   ```
+
+   `getSubscriptions()` reads the signed-in member's subscriptions from Stripe on every call, from every Stripe customer with their email, so renewals, failed payments and cancellations show as soon as Stripe records them. Check it when a members-only screen opens, rather than saving the answer in a data source or on the device, where it goes stale.
+
+   The `plan` tag tells the check which subscriptions are this membership, whether you price it with `price_data` or a Price ID. Checkout puts it in `subscription_data.metadata`, which Stripe copies to the subscription; a `plan` in the top-level `metadata` stays on the checkout session, and the check never sees it. With several plans, give each its own name and accept the names that grant access to the screen. With several tiers, leave plan switching off in Stripe's billing portal settings: a switch keeps the old `plan` metadata. Subscriptions sold before you added the tag don't carry it, so their members would see the paywall: add `plan` to them in Stripe before the new check goes live. If they were sold with catalog Price IDs, you can instead keep a fixed list of the Price IDs each plan was sold with, and treat a subscription whose item's `price.id` is on a plan's list as that plan's subscription. Subscriptions sold with `price_data` need the tag, because Stripe made a new Price for every checkout.
+
+   The plan name must be unique across your Stripe account, not just the project: `getSubscriptions()` reads every subscription the member has on the account, so two projects using the same keys and the same plan name would let each other's members in. Pick it once, as a readable part plus a random ending such as `monthly-membership-k7q2x`. With a products data source, store it in its own `Plan` column on the product's row, never in the product's name, which can be edited; without one, keep it in the code, as `PLAN.name` does here. Never change a plan's `Plan` value. To retire a plan while members still pay for it, mark its row as retired instead of deleting it, so the check still accepts it. A copied project keeps the plan name; give the copy a new one if it sells separately.
+
+   Subscriptions sold through a Payment Link or the Stripe Dashboard count only when they carry the same `plan` metadata and the Stripe customer's email matches the member's sign-in email exactly, capital letters included. For a Payment Link, set `plan` once in the link's own [subscription metadata](https://docs.stripe.com/api/payment-link/create#create_payment_link-subscription_data-metadata) (`subscription_data.metadata`), which Stripe copies to every subscription the link creates, and add it by hand to subscriptions sold before that.
+
+   The billing portal shows one Stripe customer's subscriptions. The #manage button passes the ID of the subscription the screen shows, so the portal opens the customer that holds that subscription, even when the member has subscriptions on several Stripe customers. In Stripe's billing portal settings, don't let customers change their email: the membership is found by the sign-in email, so a changed email in Stripe would no longer match it.
+
+   The check only decides what the screen shows: it runs in the member's browser.
+
+4. Let members manage or cancel the subscription:
+
+   ```js
+   // Optional: the Manage or "Update your card" button
+   var manageButton = document.querySelector('#manage');
+
+   if (manageButton) {
+     manageButton.addEventListener('click', function () {
+       // The subscription the screen shows: the portal opens its Stripe customer
+       Fliplet.Payments.Customers.openBillingPortal({ subscription: shownSubscriptionId }).then(function () {
+         // Back from the portal, where the member may have updated their card or canceled
+         return showMembership();
+       }).catch(function (error) {
+         // For example, nobody is signed in (401) or the portal settings aren't saved in Stripe
+         console.error('Could not open the billing portal:', Fliplet.parseError(error));
+         showMessage('The billing portal could not open. Please try again.');
+       });
+     });
+   }
+   ```
+
+**Verification:** the subscription appears under the customer in Stripe with `plan` in its metadata, and after checkout the members area opens within the 20-second wait.
+
+**Common pitfalls:**
+
+- `Customers.create()` rejects with a 401: nobody is signed in with an email data source login or SAML2. Google, Microsoft and Apple sign-ins, and Studio accounts, don't count.
+- The paywall shows after paying: the `plan` metadata is missing, or is in the top-level `metadata` instead of `subscription_data.metadata`. It isn't the payment method: a [delayed method](https://docs.stripe.com/billing/subscriptions/overview#delayed-payment-confirmation) such as a bank debit either leaves the subscription `incomplete` while the payment processes, and the screen shows "Your payment is being confirmed", or makes it `active` straight away. Stripe's [SEPA Direct Debit guide](https://docs.stripe.com/billing/subscriptions/sepa-debit) says a subscription "can become `active` while its first payment is still processing".
+- The billing portal fails to open: its settings haven't been saved in Stripe.
+
+## API reference
+
+### `Configuration.exists()`
+
+Resolves with `true` when payments are configured, otherwise `false`. It reads the project's `hasPayments` setting, which is set on the Studio project when keys are saved, so a published project sees it after you republish. Makes no request.
+
+### `Configuration.update(options)`
+
+Saves the project's Stripe keys. Requires a Studio session for a user of the project's organization.
+
+- `provider` (String, required): `'stripe'`
+- `providerPublicKey` (String, required): Stripe publishable key
+- `providerPrivateKey` (String, required): Stripe secret key
+- `productsDataSourceId` (Number, optional): the data source `Products.get()` reads
+
+Resolves with `{ webhookUrl }`, the URL to add as a webhook endpoint in Stripe. Throws synchronously when `provider` or either key is missing. Fields you leave out keep their saved values.
+
+### `Configuration.updateSigningSecret(secret)`
+
+Saves the webhook endpoint's signing secret (`whsec_...`). Requires a Studio session for a user of the project's organization. Resolves with `undefined`.
+
+### `Products.get()`
+
+Resolves with an array of the products data source's rows, as plain objects of column values (for example `{ Name: 'Monthly membership', Price: 15, 'Price ID': 'price_1Q2w...' }`). Rejects when no products data source is configured.
+
+### `Checkout.create(options)`
+
+Creates a Stripe Checkout Session and opens Stripe's hosted checkout. Call it from a click handler, with no slow work before it.
+
+- Accepts any [Checkout Session option](https://docs.stripe.com/api/checkout/sessions/create) except `success_url` and `cancel_url`, which Fliplet sets.
+- `client_reference_id` (String): the order row's ID, for [payment recording](#recording-payments-on-a-data-source-row).
+- `flPurchaseToken` (String): the row's secret reference, for [proving ownership](#proving-the-buyer-owns-the-row). Not sent to Stripe.
+
+Resolves with `{ id, currency, customer, customer_details, customer_email }` when checkout completes. Rejects as described in [Handling the result](#handling-the-result). No sign-in is required.
+
+### `Customers.create(options)`
+
+Creates or finds the Stripe customer for the end user signed in to the project, by their email. Any `email` you pass is ignored. `name` (String, optional) is used when creating a new customer. Resolves with the Stripe customer object, including `id`.
+
+Requires an end user signed in with a login `fliplet-payments` recognizes:
+
+- a data source login for this project, its organization or another project in it, when that data source validates users by email;
+- SAML2 for this project or another project in its organization.
+
+Google, Microsoft, Apple and other OAuth sign-ins, and Studio accounts, don't count. Otherwise it rejects with `401` ("Please sign in to manage billing"). For a guest checkout, pass `customer_email` to `Checkout.create()` instead.
+
+### `Customers.getSubscriptions()`
+
+Resolves with the signed-in end user's Stripe [subscriptions](https://docs.stripe.com/api/subscriptions/object), read from Stripe when you call it: newest first, every status included (`active`, `trialing`, `past_due`, `canceled` and the rest). Requires the same sign-in as `Customers.create()`. It covers every Stripe customer whose email matches the sign-in email exactly, capital letters included, so subscriptions started outside the project on the same Stripe account are included, and resolves with `[]` when there are none. Use it to decide access: it doesn't depend on webhook events arriving, or arriving in order. A rejection means the check couldn't run (no sign-in, a network or Stripe error), not that the user has no subscription.
 
 ```js
-Fliplet.Payments.Configuration.exists().then(function (isConfigured) {
-  if (isConfigured) {
-    // Payments are configured
-  } else {
-    // Payments are not configured
-  }
+Fliplet.Payments.Customers.getSubscriptions().then(function (subscriptions) {
+  subscriptions.forEach(function (subscription) {
+    console.log(subscription.id, subscription.status, subscription.cancel_at_period_end);
+  });
 });
 ```
 
----
+### `Customers.getLogs(options)`
 
-## Customers and events
+Resolves with the stored Stripe webhook events for the signed-in end user's Stripe customer. Requires the same sign-in as `Customers.create()`. Resolves with `[]` when that user has no Stripe customer yet.
 
-### Create a customer
+- `limit` (Number, default 100)
+- `offset` (Number, default 0)
+- `where.type` (String, optional): one Stripe event type, such as `customer.subscription.updated`
 
-Use the following JS API to create a customer, or return the existing record when it already exists for the given email:
-
-```js
-return Fliplet.Payments.Customers.create({
-  email: 'nvalbusa@fliplet.com'
-}).then(function(customer) {
-  // Use customer as required
-  console.log(customer);
-});
-```
-
----
-
-### Retrieve the list of payment-related events for a customer
-
-Some providers are capable of returning a list of events made for a specific customer, including a list of successfull and failed charges. You can use the following JS API to retrieve a list of all logs generated for a customer:
+Each log has `type: 'app.billing'`, `createdAt` and `data`. `data.object` is the Stripe object the event carried (a subscription, a Checkout Session), `data.type` is the event type and `data.customerId` is the Stripe customer ID. Results come oldest received first. Stripe can deliver events out of order, so that isn't always the order they happened, and `createdAt` is when Fliplet received the event. Only events your webhook endpoint subscribes to are stored. Use logs to show a history, not to decide whether a subscription is active now: use `Customers.getSubscriptions()` for that.
 
 ```js
 Fliplet.Payments.Customers.getLogs({
-  customer: 'cus_abcdefg123456'
-}).then(function (logs) {
-  // Use logs here
-});
-```
-
-This is the full list of supported input parameters:
-
-- `customer` (String)
-- `limit` (Number, defaults to 100)
-- `offset` (Number, defaults to 0)
-- `where` (Query object)
-
-```js
-return Fliplet.Payments.Customers.getLogs({
-  customer: 'cus_abcdefg123456',
   limit: 30,
-  offset: 0,
-  where: {
-    type: 'payment_intent.created'
-  }
+  where: { type: 'customer.subscription.updated' }
 }).then(function (logs) {
-
+  logs.sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
+  logs.forEach(function (log) {
+    console.log(log.createdAt, log.data.object.status); // the subscription's status at that event
+  });
 });
 ```
 
----
+### `Customers.openBillingPortal(options)`
 
-### Open the customer billing portal on Stripe
+Opens Stripe's billing portal for the signed-in end user's Stripe customer that holds their current subscription, or their newest Stripe customer when they have none. The portal shows that one customer's subscriptions. Requires the same sign-in as `Customers.create()`, a Stripe customer created first with `Customers.create()`, and portal settings saved in Stripe. Resolves when the user returns to the project.
 
-Use the `openBillingPortal` JS API to redirect the user to the customer billing portal on Stripe. The promise will resolve once the user has returned to the app.
+- `subscription` (String, optional): the ID (`sub_…`) of one of the user's subscriptions, such as the one the screen shows. The portal opens the Stripe customer that holds it, even a canceled one, so the user can reach its invoices. An ID that isn't one of the user's own subscriptions is ignored.
 
-```js
-Fliplet.Payments.Customers.openBillingPortal({
-  customer: 'cus_abcdefg123456'
-});
-```
+Without `subscription`, when the user's subscriptions are on several customers, an `active` or `trialing` one comes first, then `past_due`, then `unpaid` or `paused`, then `incomplete`, the newest first within each. Ended subscriptions (`canceled`, `incomplete_expired`) don't count there. The server only ever picks among the signed-in user's own customers.
 
----
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Checkout rejects with a Stripe message such as "Received unknown parameter" | Your Stripe account's API version doesn't accept that option | Check the option in the [Stripe API reference](https://docs.stripe.com/api/checkout/sessions/create) for your account's version, or leave it out |
+| Checkout rejects with a `403` | The row named by `client_reference_id` isn't the buyer's, or `flPurchaseToken` is missing or wrong | Send the row's own `ownershipTokenColumn` value as `flPurchaseToken` |
+| Checkout rejects with "Payments have not been configured for this app" | No keys are saved for this project, for example in a copied project | Save keys with `Configuration.update()` |
+| `Customers.create()`, `getSubscriptions()`, `getLogs()` or `openBillingPortal()` rejects with a `401` | Nobody is signed in with an email data source login or SAML2. Google, Microsoft and Apple sign-ins don't count | Send the user to sign in, with a data source login that validates by email or with SAML2. For guests, use `customer_email` |
+| A membership shows inactive right after paying | The `plan` metadata is missing, or is in the top-level `metadata` of `Checkout.create()` | Put the plan name in `subscription_data.metadata.plan` |
+| A member who paid through a Payment Link shows inactive | The subscription has no `plan` metadata, or the email on the Stripe customer differs from the sign-in email (capital letters count) | Set `plan` once in the Payment Link's `subscription_data.metadata`, which Stripe copies to every subscription the link creates, and add it by hand to subscriptions already sold. Or correct the email on the customer in Stripe |
+| The checkout window doesn't open and the promise rejects with `paymentIncomplete` | The browser blocked the pop-up because checkout didn't start straight from a click | Do slow work before the click, so the handler only calls `Checkout.create()` |
+| The order row stays unpaid | Payment recording refused the payment | Read the `app.billing.notRecorded` entry in the project's audit log |
+| Stripe shows failed webhook deliveries | The saved signing secret is from another endpoint or mode | Save the signing secret of this endpoint with `Configuration.updateSigningSecret()` |
 
 [Back to API documentation](../API-Documentation)
 {: .buttons}
@@ -22379,6 +22925,8 @@ URL: https://developers.fliplet.com/API/fliplet-session.md
 # `Fliplet.Session`
 
 Read, write, and clear the current user session — including cached offline sessions — for authentication state in Fliplet apps.
+
+For email login, see [V3 email sign-in](v3/auth#email-sign-in-link-and-code): request an email with `sendSignInEmail()`, consume a link once with `getPendingSignIn()`, and verify its code or link using `authorize()`. [Authentication email settings](v3/auth#authentication-email-settings) cover templates and session idle timeout.
 
 ## Get and set values
 
@@ -24041,614 +24589,216 @@ URL: https://developers.fliplet.com/API/fliplet-ui-address.md
 
 # `Fliplet.UI.AddressField()`
 
-Add a Google Maps autocomplete address field to a screen via `Fliplet.UI.AddressField()` so users can search, select, and retrieve location details.
+`Fliplet.UI.AddressField()` manages the text value of an existing address input and provides methods for fetching Google Places suggestions and address components. The app owns when to request suggestions, how to present them and what to save when the user selects a result.
 
-## Install
+## Before You Start
 
-Add the `fliplet-ui-address` dependency to your screen or app libraries.
+- Add `fliplet-ui-address` to the screen or app libraries. It includes both `AddressField` and [`MapField`](fliplet-ui-map). The Fliplet runtime supplies jQuery through `fliplet-core`. Plain HTML and JavaScript are sufficient.
+- Mount a wrapper with one descendant `<input type="text">`. The constructor takes the wrapper. The wrapper, input and any suggestion list can use your app's own styles.
+- Google Places requests use the app's Fliplet API context and Fliplet's Google Maps configuration. Address lookup needs a network connection. The text input and its value methods also work when lookup is unavailable.
 
-## Usage
+## Quickstart
 
-To set up an Address field, use the following markup.
+Add this HTML to the screen.
 
 ```html
-  <div class="form-group fl-address-field" ref="target">
-    <input
-      type="text"
-      class="form-control focus-outline"
-      :placeholder="placeholder"
-      :readonly="readonly"
-      tabindex="0"
-      @keydown="handleKeyDown"
-    />
-    <ul v-if="suggestionSelected" class="google-autocomplete">
-      <li v-for="(option, index) in addressSuggestions" :key="index" @click="selectSuggestion(option)" :class="{ 'active': index === activeSuggestionIndex }">
-        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="17" height="17" viewBox="0 0 256 256" xml:space="preserve">
-          <defs></defs>
-          <g style="stroke: none; stroke-width: 0; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: none; fill-rule: nonzero; opacity: 1;" transform="translate(1.4065934065934016 1.4065934065934016) scale(2.81 2.81)">
-            <path d="M 15.514 -0.501 c -6.165 0 -11.18 5.015 -11.18 11.18 c 0 1.715 0.378 3.36 1.13 4.901 c 1.034 2.075 4.06 7.191 7.264 12.608 l 1.56 2.64 c 0.256 0.433 0.722 0.7 1.226 0.7 s 0.97 -0.266 1.226 -0.7 l 1.559 -2.638 c 3.182 -5.379 6.189 -10.463 7.243 -12.565 c 0.01 -0.018 0.02 -0.037 0.028 -0.055 c 0.746 -1.531 1.123 -3.177 1.123 -4.89 C 26.694 4.515 21.678 -0.501 15.514 -0.501 z M 15.514 14.734 c -2.453 0 -4.448 -1.995 -4.448 -4.448 s 1.996 -4.448 4.448 -4.448 s 4.448 1.996 4.448 4.448 S 17.966 14.734 15.514 14.734 z" style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(142,142,142); fill-rule: nonzero; opacity: 1;" transform=" matrix(2.81 0 0 2.81 1.4065934065934016 1.4065934065934016) " stroke-linecap="round"/>
-          </g>
-        </svg>
-        \{{ option.label }}
-      </li>
-    </ul>
-  </div>
+<div id="delivery-address-field">
+  <label for="delivery-address">Delivery address</label>
+  <input id="delivery-address" type="text">
+</div>
+<p id="delivery-address-status" role="status"></p>
 ```
 
-Initialize field using the Fliplet.UI.AddressField constructor.
+Run this JavaScript after the wrapper is mounted. This example assumes the package has been added as an eager dependency. If you registered it as lazy, also await `Fliplet.require.lazy.chain('fliplet-ui-address')` before constructing the field. See [loading dependencies](core/require).
 
 ```js
-var instance = Fliplet.UI.AddressField(target);
+Fliplet().then(function () {
+  const field = Fliplet.UI.AddressField('#delivery-address-field');
+  const status = document.querySelector('#delivery-address-status');
+
+  field.change(function (value) {
+    status.textContent = value ? 'Delivery address: ' + value : 'Enter a delivery address.';
+  });
+
+  field.set('44 Trafalgar Square, London');
+});
 ```
 
-## Constructor
+The status shows the initial address and updates when the user types. The same wrapper works in Vue or React. Initialise it from a mounted DOM ref and use the field's change callback to keep app state in sync.
 
-```js
-Fliplet.UI.AddressField(el)
-```
+## API Reference
 
-- **el** (`String|Node|jQuery`) Selector or node for the target element
+### `Fliplet.UI.AddressField(el)`
 
-## Methods
-
-The Address instance supports the following methods.
+Creates and returns the controller for `el`. It accepts a CSS selector, a DOM element or a jQuery object. Passing the same wrapper again returns its existing controller. A missing wrapper throws an error. The controller's `$el` property is the jQuery-wrapped element.
 
 ### `.get()`
 
-(Returns `String`)
-
-Gets the value of the address field.
-
-```js
-instance.get()
-```
+Returns the current input value as a string. An empty input returns `''`.
 
 ### `.set()`
 
-Sets the value of the address field.
-
-```js
-instance.set(value, triggerChange)
-```
-
-  - **value** (`Object`) A string representing the new address value.
-  - **triggerChange** (`Boolean`) If `false`, the address value will be set without triggering the change event listeners. (**Default**: `true`)
+Sets the address text. `value` is a string. The method returns `undefined` and calls the registered change callbacks unless `triggerChange` is exactly `false`. For example, use `field.set(savedAddress, false)` to restore the text silently.
 
 ### `.clear()`
 
-Clears the address value from the input.
-
-```js
-instance.clear(triggerChange)
-```
-
-  - **triggerChange** (`Boolean`) If `false`, the address value will be set without triggering the change event listeners. (**Default**: `true`)
+Empties the input and returns `undefined`. It calls the registered change callbacks with `''` unless `triggerChange` is exactly `false`.
 
 ### `.change()`
 
-Add an event listener to be triggered when the address field value changes.
+Registers a callback and returns `undefined`. The callback receives the current text as its only argument, with the controller as `this` when using a regular function. It runs on the DOM `input` event and after `.set()` or `.clear()` when callbacks are enabled. A change can be typed or set programmatically. Store the selected place ID separately if the app needs to know whether the user picked a suggestion.
 
-```js
-instance.change(fn)
-```
-
-  - **fn** (`Function<String>`) Callback function to be run when the address field value changes. The function is called with the instance as the `this` context and the new address field value as the parameter.
+The registration lasts for that controller. Register once per mounted wrapper.
 
 ### `.getAutocompleteSuggestions()`
 
-Fetch autocomplete suggestions based on the input and country restrictions.
+Looks up suggestions for the `input` string. Pass an array of two-letter country codes, such as `['GB']`, or pass `[]` for an unrestricted lookup. A successful lookup resolves to an array of objects with a `label` string for display and an `id` string containing the Google place ID. A successful lookup with zero matches resolves to `[]`. Await the call inside `try/catch` to handle request failures or invalid responses.
 
 ```js
-instance.getAutocompleteSuggestions(input, countryRestrictions)
+const suggestions = await field.getAutocompleteSuggestions('44 Trafalgar Square', ['GB']);
+// Each suggestion has the shape { label: '44 Trafalgar Square, London, UK', id: '…' }.
 ```
-
-- **input** (`String`): The input string to search for.
-- **countryRestrictions** (`Array<String>`): An array of country codes to restrict the search to specific countries.
-
-`Returns:` A Promise that resolves to an array of suggestion objects containing label and id. If an error occurs during the API request or if the data is not in the expected format, it returns an empty array.
-
-#### Example Response for `getAutocompleteSuggestions('london', ["GB", "US"])`
-
-```
-[
-  {
-    "label": "London, UK",
-    "id": "ChIJdd4hrwug2EcRmSrV3Vo6llI"
-  },
-  {
-    "label": "London, OH, USA",
-    "id": "ChIJc9zXPAXSOIgRF2Gq6XYsFXE"
-  },
-  {
-    "label": "London, KY, USA",
-    "id": "ChIJA0zCjKVgXogRcrfaaZhBT6M"
-  }
-]
-
-```
-
 
 ### `.getAddressComponents()`
 
-Retrieves address components for a specific place ID.
+Looks up the address components for a suggestion's Google place ID. On success, it resolves to an array of Google address component objects. Each has a `long_name`, a `short_name` and a `types` array. The response can omit components, so find each component by type and handle missing values. For example, a country component can look like this.
 
-```js
-instance.getAddressComponents(id)
+```json
+{
+  "long_name": "United Kingdom",
+  "short_name": "GB",
+  "types": ["country", "political"]
+}
 ```
 
-- **id** (`String`): A string representing the Google Maps place ID.
-
-`Returns:`  A promise that resolves to an array of address components. Empty array would be returned if there was a network issue or if the data format was incorrect.
-
-#### Example Response for `getAddressComponents("ChIJY-kURM4EdkgRoDcrLliZifE")`
-```
-[
-    {
-        "long_name": "44",
-        "short_name": "44",
-        "types": [
-            "street_number"
-        ]
-    },
-    {
-        "long_name": "Trafalgar Square",
-        "short_name": "Trafalgar Sq",
-        "types": [
-            "route"
-        ]
-    },
-    {
-        "long_name": "London",
-        "short_name": "London",
-        "types": [
-            "postal_town"
-        ]
-    },
-    {
-        "long_name": "Greater London",
-        "short_name": "Greater London",
-        "types": [
-            "administrative_area_level_2",
-            "political"
-        ]
-    },
-    {
-        "long_name": "England",
-        "short_name": "England",
-        "types": [
-            "administrative_area_level_1",
-            "political"
-        ]
-    },
-    {
-        "long_name": "United Kingdom",
-        "short_name": "GB",
-        "types": [
-            "country",
-            "political"
-        ]
-    },
-    {
-        "long_name": "WC2N 5DS",
-        "short_name": "WC2N 5DS",
-        "types": [
-            "postal_code"
-        ]
-    }
-]
-
-```
-
-## Helper functions
+Use `Array.isArray(components)` before consuming the result. An unsuccessful request can leave the result `undefined`.
 
 ### `Fliplet.UI.AddressField.get()`
 
-(Returns `Object`)
-
-Gets the Address field instance from a node or jQuery object.
-
-```js
-Fliplet.UI.AddressField.get(el)
-```
-
-  - **el** (`String|Node|jQuery`) Selector or node for the target element
-
-## Variables you will need to define
-
-- **countryRestrictions**: `Array`
-  - **Description**: An array of country restrictions for address suggestions.
-  - **Default Value**: `[]`
-
-- **manualInput**: `Boolean`
-  - **Description**: Determines if manual input is allowed.
-  - **Default Value**: `true`
-
-- **storeInSeparateFields**: `Boolean`
-  - **Description**: Indicates whether to store address components in separate fields.
-  - **Default Value**: `false`
-
-- **separateFieldsName**: `Array`
-  - **Description**: An array of objects defining separate field labels and keys for the address components.
-  - **Default Value**:
-    ```js
-    [
-      { label: 'Street number of the address', key: 'streetNumber' },
-      { label: 'Street name of the address', key: 'streetName' },
-      { label: 'City name', key: 'city' },
-      { label: 'State name', key: 'state' },
-      { label: 'Postal code', key: 'postalCode' },
-      { label: 'Country', key: 'country' }
-    ]
-    ```
-
-- **fieldOptions**: `Array`
-  - **Description**: An array of available field options for the address field to pass its values.
-  - **Default Value**: `[]`
-
-- **selectedFieldOptions**: `Object`
-  - **Description**: An object holding the currently selected field options for each address component.
-  - **Default Value**:
-    ```js
-    function() {
-      return {
-        streetNumber: '',
-        streetName: '',
-        city: '',
-        state: '',
-        country: '',
-        postalCode: ''
-      };
-    }
-    ```
-
-- **addressSuggestions**: `Array`
-  - **Description**: An array of suggestions for the address field.
-  - **Default Value**: `[]`
-
-- **addressComponents**: `Array`
-  - **Description**: An array of components of the selected address.
-  - **Default Value**: `[]`
-
-- **suggestionSelected**: `Boolean`
-  - **Description**: Indicates whether a suggestion has been selected from the suggestions list.
-  - **Default Value**: `false`
-
-- **activeSuggestionIndex**: `Number`
-  - **Description**: The index of the currently active suggestion in the suggestions list.
-  - **Default Value**: `-1`
-
-- **lastChosenAutocompleteValue**: `String`
-  - **Description**: Stores the label of the last chosen autocomplete suggestion.
-  - **Default Value**: `''`
-
-
-## Functions you will need to define
-
-### `initAutocomplete(input, countryRestrictions)`
-
-Initializes the address field's autocomplete functionality and fetches suggestions based on user input and country restrictions.
-
-```js
-initAutocomplete: async function(input, countryRestrictions) {
-  // Initialize the address field using Fliplet's UI component
-  this.addressField = Fliplet.UI.AddressField(this.$refs.addressField);
-
-  // Fetch autocomplete suggestions for the given input and country restrictions
-  const suggestions = await this.addressField.getAutocompleteSuggestions(input, countryRestrictions);
-
-  // Check if the current value is an object (indicating that something has already been selected from the suggestions)
-  if (typeof this.value === 'object') {
-    // If the value is an object, reset the address suggestions and mark suggestion as selected
-    this.addressSuggestions = [];
-    this.suggestionSelected = true;
-  } else {
-    // Otherwise, update the address suggestions with the fetched suggestions
-    this.addressSuggestions = suggestions;
-  }
-}
-```
-
-- **`input`** (`String`) – The text input for which autocomplete suggestions are being fetched.
-- **`countryRestrictions`** (`Array<String>`) – An array of country codes that restrict the autocomplete suggestions to specific countries.
-
-
-### `updateFieldOptions()`
-
-Updates the available field options based on the parent fields, filtering out specific field types (e.g., `flButtons` and `flAddress`).
-
-```js
-updateFieldOptions: function() {
-  var fields = this.$parent.fields; // Access the parent fields
-
-  // Map the fields to create an array of field options
-  this.fieldOptions = fields.map(function(field) {
-    // Exclude specific field types from the options
-    if (field._type !== 'flButtons' && field._type !== 'flAddress') {
-      return { label: field.label, disabled: false }; // Create an option object for valid fields
-    }
-  }).filter(Boolean); // Filter out any undefined values from the array
-}
-```
-
-### `extractAddressComponents(place)`
-
-Extracts address components from a given place object and returns an object containing structured address data.
-
-```js
-extractAddressComponents: function(place) {
-  // Initialize an object to hold the extracted address data
-  const addressData = {
-    streetNumber: '',
-    streetName: '',
-    city: '',
-    state: '',
-    country: '',
-    postalCode: ''
-  };
-
-  // Iterate through each component in the place array
-  for (const component of place) {
-    const { types, long_name: longName } = component; // Destructure to get types and long name of the component
-
-    // Iterate through each type of the current component
-    for (const type of types) {
-      switch (type) {
-        case 'street_number':
-          addressData.streetNumber = longName;
-          break;
-        case 'route':
-          addressData.streetName = longName;
-          break;
-        case 'locality':
-          addressData.city = longName;
-          break;
-        case 'postal_town':
-          if (!addressData.city) {
-            addressData.city = longName;
-          }
-          break;
-        case 'administrative_area_level_1':
-          addressData.state = longName;
-          break;
-        case 'country':
-          addressData.country = longName;
-          break;
-        case 'postal_code':
-          addressData.postalCode = longName;
-          break;
-
-        default:
-          // Ignore other types not explicitly handled
-          break;
-      }
-    }
-  }
-
-  // Return the populated addressData object with the extracted address components
-  return addressData;
-}
-```
-
-- **place** (`Array<Object>`) – An array of address components returned from a geocoding service, where each component includes its types and long name.
-
-
-### `assignValuesToSeparateFields(place, separateFieldsName)`
-
-Assigns extracted address component values to specified separate fields based on the provided field names.
-
-```js
-assignValuesToSeparateFields: function(place, separateFieldsName) {
-  // Extract address components from the given place object
-  const addressData = this.extractAddressComponents(place);
-
-  // Iterate over each field in the separateFieldsName array
-  separateFieldsName.forEach(field => {
-    // Assign the extracted address component value to the corresponding field
-    field.value = addressData[field.key];
-  });
-}
-```
-
-- **`place`** (`Array<Object>`) – An array of address components returned from a geocoding service.
-- **`separateFieldsName`** (`Array<Object>`) – An array of objects, each containing a `key` property that corresponds to the keys in the `addressData` object and a `value` property where the extracted values will be assigned.
-
-
-### `updateSelectedFieldsProperty(attr, value)`
-
-Updates the specified property of selected fields based on the given attribute and value.
-
-```js
-updateSelectedFieldsProperty: function(attr, value) {
-  // Toggle the value if the attribute is 'readonly'
-  if (attr === 'readonly') {
-    value = !value;
-  }
-
-  // Get the parent fields and selected field options
-  const fields = this.$parent.fields;
-  const selectedValues = Object.values(this.selectedFieldOptions);
-
-  // Iterate over each field and update the specified property if it matches the selected values
-  fields.forEach(field => {
-    if (selectedValues.includes(field.name)) {
-      field[attr] = value;
-    }
-  });
-}
-```
-
-- **`attr`** (`String`) – The attribute/property of the fields to be updated (e.g., `readonly`, `value`).
-- **`value`** (`Boolean`) – The new value to assign to the specified attribute of the selected fields.
-
-
-### `updateSelectedFieldsOptions()`
-
-Updates the selected field options by validating them against the available field options. If any selected option is not valid, it resets that option to an empty string.
-
-```js
-updateSelectedFieldsOptions: function() {
-  // Iterate over each key in the selectedFieldOptions object
-  Object.keys(this.selectedFieldOptions).forEach(key => {
-    const selectedFieldLabel = this.selectedFieldOptions[key]; // Get the currently selected field label
-    // Check if the selected field label exists in the available field options
-    const isValidOption = this.fieldOptions.find(option => option.label === selectedFieldLabel);
-
-    // If the selected option is not valid, reset it to an empty string
-    if (!isValidOption) {
-      this.selectedFieldOptions[key] = '';
-    }
-  });
-}
-```
-
-### `updateDisabledOptions()`
-
-Updates the disabled status of field options based on the currently selected field options and their assigned values.
-
-```js
-updateDisabledOptions: function() {
-  // Update the field options and the selected fields options
-  this.updateFieldOptions();
-  this.updateSelectedFieldsOptions();
-
-  // Get an array of assigned values from the selected field options
-  const assignedValues = Object.values(this.selectedFieldOptions)
-    .filter(value => value && this.fieldOptions.some(option => option.label === value))
-    .map(value => value); // Filter and map to only include valid assigned values
-
-  // Disable options that have been assigned
-  this.fieldOptions.forEach(option => {
-    option.disabled = assignedValues.includes(option.label); // Set disabled status based on assigned values
-  });
-}
-```
-
-### `onChange()`
-
-Sets up an event listener that is triggered when the address field value changes. This function processes the selected address components and updates relevant field values accordingly.
-
-```js
-onChange: function() {
-  // Add a change event listener to the address field
-  this.addressField.change((value) => {
-    // Check if there are any address components available
-    if (this.addressComponents.length) {
-      // Assign extracted address components to separate fields
-      this.assignValuesToSeparateFields(this.addressComponents, this.separateFieldsName);
-
-      // Iterate over the selected field options to update the corresponding field values
-      for (const key in this.selectedFieldOptions) {
-        if (!this.selectedFieldOptions[key]) continue; // Skip empty selections
-
-        const matchedField = this.separateFieldsName.find(field => field.key === key); // Find the matched field by key
-        const fieldName = this.selectedFieldOptions[key]; // Get the field name from selected options
-
-        if (!matchedField) continue; // Skip if no matched field found
-
-        const fields = this.$parent.fields; // Access parent fields
-
-        // Update the value of the matched field
-        fields.forEach(field => {
-          if (field.label === fieldName) {
-            field.value = matchedField.value; // Set the field's value
-          }
-        });
-      }
-    }
-
-    // Update the property of the selected fields to read-only based on manual input
-    this.updateSelectedFieldsProperty('readonly', this.manualInput);
-
-    // Set the current value and update it based on whether manual input is allowed
-    if (!this.manualInput && this.addressComponents.length) {
-      this.suggestionSelected = true;
-      this.value = value;
-      this.updateValue();
-    } else {
-      this.value = value;
-      this.updateValue();
-    }
-
-    this.suggestionSelected = true; // Ensure the suggestion is marked as selected
-  });
-}
-```
-
-### `handleKeyDown(event)`
-
-Handles keyboard events for navigating and selecting address suggestions in the autocomplete dropdown.
-
-```js
-handleKeyDown: function(event) {
-  const suggestionsCount = this.addressSuggestions.length; // Get the count of available suggestions
-
-  // If there are no suggestions, exit the function early
-  if (!suggestionsCount) {
-    return;
-  }
-
-  // Handle different key events
-  switch (event.key) {
-    case 'ArrowDown': // Move down in the suggestions
-      event.preventDefault(); // Prevent default behavior (e.g., scrolling)
-
-      // Move to the next suggestion if possible
-      if (this.activeSuggestionIndex < suggestionsCount - 1) {
-        this.activeSuggestionIndex += 1; // Increment the active suggestion index
-      }
-
-      break;
-
-    case 'ArrowUp': // Move up in the suggestions
-      event.preventDefault(); // Prevent default behavior
-
-      // Move to the previous suggestion if possible
-      if (this.activeSuggestionIndex > 0) {
-        this.activeSuggestionIndex -= 1; // Decrement the active suggestion index
-      }
-
-      break;
-
-    case 'Enter': // Select the currently active suggestion
-      event.preventDefault(); // Prevent default behavior
-
-      // If a suggestion is currently active, select it
-      if (this.activeSuggestionIndex >= 0) {
-        const selectedSuggestion = this.addressSuggestions[this.activeSuggestionIndex]; // Get the selected suggestion
-
-        this.lastChosenAutocompleteValue = selectedSuggestion.label; // Store the label of the selected suggestion
-        this.selectSuggestion(selectedSuggestion); // Call the function to handle the selection
-        this.activeSuggestionIndex = -1; // Reset the active suggestion index
-      }
-
-      break;
-
-    default:
-      break; // Do nothing for other keys
-  }
-}
-```
-
-### `handleClickOutside(event)`
-
-Handles click events outside the suggestions list to clear suggestions if necessary.
-
-```js
-handleClickOutside: function(event) {
-  const suggestionsList = this.$el.querySelector('.google-autocomplete'); // Get the suggestions list element
-
-  // Check if the suggestions list exists and if the click was outside of it while manual input is enabled
-  if (suggestionsList && !suggestionsList.contains(event.target) && this.manualInput) {
-    this.addressSuggestions = []; // Clear the address suggestions
-    this.suggestionSelected = false; // Mark that no suggestion has been selected
-  }
-}
-```
-
----
-
-[Back to Fliplet.UI](./fliplet-ui)
-{: .buttons}
+Retrieves the controller associated with `el`. Returns `undefined` if the element has no controller. This is the static lookup method. The instance method `.get()` reads the text value.
+
+## Worked Example — Address Lookup and Selection
+
+This example keeps manual entry available and shows Google Places suggestions as ordinary keyboard-accessible buttons. The lookup is debounced and only the latest request can update the list. The example reads a postcode after selection when Google supplies one.
+
+1. Add this markup to a screen with `fliplet-ui-address` registered as a lazy dependency.
+
+   ```html
+   <div id="venue-address-field">
+     <label for="venue-address">Venue address</label>
+     <input id="venue-address" type="text" autocomplete="off"
+       aria-describedby="venue-address-status">
+   </div>
+   <p id="venue-address-status" role="status"></p>
+   <ul id="venue-address-suggestions" aria-label="Suggested addresses"></ul>
+   ```
+
+2. Run this JavaScript after the elements are mounted.
+
+   ```js
+   Fliplet().then(async function () {
+     const wrapper = document.querySelector('#venue-address-field');
+     const input = document.querySelector('#venue-address');
+     const suggestions = document.querySelector('#venue-address-suggestions');
+     const status = document.querySelector('#venue-address-status');
+
+     try {
+       await Fliplet.require.lazy.chain('fliplet-ui-address');
+     } catch {
+       status.textContent = 'Address lookup is unavailable. You can enter the address manually.';
+       return;
+     }
+
+     if (!wrapper.isConnected) return;
+
+     const field = Fliplet.UI.AddressField(wrapper);
+     let timer;
+     let revision = 0;
+
+     field.change(function (value) {
+       clearTimeout(timer);
+       const request = ++revision;
+       const query = value.trim();
+       suggestions.replaceChildren();
+       status.textContent = '';
+
+       if (query.length < 3) return;
+
+       timer = setTimeout(async function () {
+         if (!wrapper.isConnected) return;
+
+         try {
+           const matches = await field.getAutocompleteSuggestions(query, ['GB']);
+
+           if (request !== revision || !wrapper.isConnected) return;
+
+           status.textContent = matches.length
+             ? matches.length + ' suggested addresses. Use Tab to reach the suggestions.'
+             : 'No suggested addresses. You can enter the address manually.';
+
+           for (const match of matches) {
+             const item = document.createElement('li');
+             const button = document.createElement('button');
+             button.type = 'button';
+             button.textContent = match.label;
+             button.addEventListener('click', async function () {
+               const selection = ++revision;
+               field.set(match.label, false);
+               input.focus();
+               suggestions.replaceChildren();
+               status.textContent = 'Address selected. Looking up details.';
+
+               try {
+                 const components = await field.getAddressComponents(match.id);
+
+                 if (selection !== revision || !wrapper.isConnected) return;
+
+                 if (!Array.isArray(components) || components.length === 0) {
+                   status.textContent = 'Address selected. Address details are unavailable.';
+                   return;
+                 }
+
+                 const postcode = components.find(function (component) {
+                   return component.types.includes('postal_code');
+                 });
+                 status.textContent = postcode
+                   ? 'Address selected. Postcode: ' + postcode.long_name
+                   : 'Address selected.';
+               } catch {
+                 if (selection === revision && wrapper.isConnected) {
+                   status.textContent = 'Address selected. Address details are unavailable.';
+                 }
+               }
+             });
+
+             item.append(button);
+             suggestions.append(item);
+           }
+         } catch {
+           if (request === revision && wrapper.isConnected) {
+             status.textContent = 'Address lookup is unavailable. You can enter the address manually.';
+           }
+         }
+       }, 300);
+     });
+   });
+   ```
+
+3. Type part of a UK address, such as `44 Trafalgar`. Tab to a suggestion and press Enter. The input takes the selected label and the status reports the postcode if available. Try changing the text again while a lookup is in progress and confirm that results for the earlier text stay out of the list.
+
+## Troubleshooting
+
+| Symptom | What to Check |
+| --- | --- |
+| The constructor reports a missing target or the field value is empty | Run it after mounting the wrapper. Confirm the wrapper contains the text input and pass the wrapper to the constructor. |
+| Typing updates the value and the list stays empty | Call `.getAutocompleteSuggestions()` from the app's input or change handler and render the returned items. Pass `[]` if you want to test without a country restriction. |
+| The input works and lookup fails | Keep manual entry available. Check the app's Fliplet API connection and Maps usage limits. |
+| A selected result has no postcode or street number | Look up the component by type and leave it blank when the provider omits it. |
+
+## Related
+
+- [Map field](fliplet-ui-map)
+- [Fliplet.UI](fliplet-ui)
 
 ---
 
@@ -24879,6 +25029,167 @@ Fliplet.UI.DateRange.get(el)
 
 [Back to Fliplet.UI](./fliplet-ui)
 {: .buttons}
+
+---
+
+# Fliplet.UI.MapField()
+URL: https://developers.fliplet.com/API/fliplet-ui-map.md
+
+# `Fliplet.UI.MapField()`
+
+`Fliplet.UI.MapField()` renders an interactive Google map in an existing element. In editable mode, choosing a location places a marker and fills a linked address input when Google can resolve the point to an address.
+
+## Before You Start
+
+- Add `fliplet-ui-address` to the screen or app libraries. It includes both `MapField` and [`AddressField`](fliplet-ui-address). The Fliplet runtime supplies jQuery through `fliplet-core`.
+- Mount a visible container and give it an explicit, non-zero height. For address synchronisation, also mount a wrapper containing an `<input type="text">`. The library supplies the map and its controls. Plain HTML, CSS for sizing and JavaScript are sufficient.
+- The map loads the Google Maps JavaScript SDK through the app's Fliplet API context using Fliplet's Maps configuration. The device location control also requires location support and permission. Error messages use [`Fliplet.UI.Toast`](fliplet-ui-toast), which standard Fliplet app pages load through `fliplet-pages`.
+
+## Quickstart
+
+This example starts the map over Trafalgar Square. The user chooses a point by clicking the map or dragging the marker.
+
+1. Add a labelled address field, a map container and a status message to the screen.
+
+   ```html
+   <div id="venue-map-address">
+     <label for="venue-address-text">Venue address</label>
+     <input id="venue-address-text" type="text" readonly>
+   </div>
+   <div id="venue-map" style="height: 320px"></div>
+   <p id="venue-map-status" role="status">Choose a point when the map appears.</p>
+   ```
+
+2. Run this JavaScript after the elements are mounted. The example assumes `fliplet-ui-address` is an eager dependency. If you registered it as lazy, also await `Fliplet.require.lazy.chain('fliplet-ui-address')` before constructing the map. See [loading dependencies](core/require).
+
+   ```js
+   Fliplet().then(function () {
+     const map = Fliplet.UI.MapField('#venue-map', '#venue-map-address', {
+       mapCenter: { lat: 51.508, lng: -0.128 },
+       zoomLevel: 16
+     });
+     const status = document.querySelector('#venue-map-status');
+
+     map.change(function (location) {
+       if (!location) {
+         status.textContent = 'Choose a point on the map.';
+         return;
+       }
+
+       if (Number.isFinite(location.lat) && Number.isFinite(location.lng)) {
+         status.textContent = 'Selected coordinates: ' + location.lat + ', ' + location.lng;
+       }
+     });
+   });
+   ```
+
+3. Click near Trafalgar Square. A marker appears and its coordinates can be read with `.get()`. Once Google resolves the point to an address, the linked input and status update. Drag the marker to a nearby street and confirm that the fields update again.
+
+Use one map instance per page with the current implementation. If the map is part of a framework component, initialise it on the mounted DOM element after it becomes visible.
+
+## API Reference
+
+### `Fliplet.UI.MapField(targetMap, targetAddress, options)`
+
+Creates and returns a controller immediately and starts loading the map asynchronously. On a container that already has a controller, the same call returns the existing controller and uses its original configuration.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `targetMap` | CSS selector, DOM element or jQuery object | Visible element in which to render the map. The controller exposes its jQuery wrapper as `$targetMap`. |
+| `targetAddress` | CSS selector, DOM element or jQuery object | Wrapper for the linked text input. Pass an existing wrapper for map clicks, marker dragging and device location. |
+| `options` | Object | Optional initial map settings. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `mapCenter` | `{ lat: 51.5074, lng: -0.1278 }` | Initial centre as numeric latitude and longitude. To start with a marker, see `value`. |
+| `zoomLevel` | `8` | Initial zoom. The existing implementation treats `0` as the default. Setting a marker programmatically sets the zoom to `12`. |
+| `mapType` | `'roadmap'` | Initial map type. The map type control offers `roadmap`, `satellite`, `hybrid` and `terrain`. |
+| `disableDefaultUI` | `true` | Toggles Google's default controls. The map type, zoom and device location controls have their own configuration. |
+| `zoomControl` | `true` | Shows the map zoom control when enabled. |
+| `readonly` | `false` | Disables map gestures, click-to-place and marker dragging. Programmatic changes, map type selection and the device location control remain available. |
+| `value` | Omitted | Initial marker. Supply an object with an `address` string and a `latLong` string in `'lat/lng'` format. Both properties must be non-empty. The implementation geocodes `address` to place the marker. |
+
+### `.get()`
+
+Returns the current marker coordinates as `{ lat, lng }`, where both properties are numbers. Returns `null` before a marker has been placed or after it is cleared.
+
+### `.set(location, triggerChange = true)`
+
+Centres the map and places or moves the marker at zoom level `12`. Pass a coordinate object `{ lat, lng, address? }` or an address string to geocode. The returned promise resolves to `undefined` after successful placement. Passing `false` as the second argument suppresses the setter's change event. The setter updates the map. Update the linked text separately with [`AddressField.set()`](fliplet-ui-address#set) if your app needs it.
+
+Call `.set()` after the map has rendered. The controller has no readiness promise. A coordinate of `0` in either axis is currently handled incorrectly. The address-string form can leave its promise pending when geocoding fails. Use the interactive selection in the quickstart when your app needs an address picked on the map.
+
+### `.clear(triggerChange = true)`
+
+Removes an existing marker and returns `undefined`. On removal, the controller sends `null` to change listeners unless `triggerChange` is `false`. The linked input and cached address retain their previous values. To clear the input, also call [`AddressField.clear()`](fliplet-ui-address#clear).
+
+### `.change(fn)`
+
+Registers a callback for map changes and returns `undefined`. The callback receives one argument and runs with the controller as `this` when declared as a regular function. Register once per mounted container.
+
+| Source | Callback Argument |
+| --- | --- |
+| Click or drag followed by successful reverse geocoding, or a successfully geocoded initial `value` | `{ lat, lng, address }` with numeric coordinates and an address string. |
+| `.set({ lat, lng, address })` | `{ lat, lng, address }` with the supplied numeric coordinates and optional address. |
+| `.set(addressString)` | `{ lat, lng, addressComponents }`. In the current implementation, `lat` and `lng` are Google coordinate functions on this path. Read the numeric position with `.get()`. |
+| Remove an existing marker with `.clear()` | `null`. |
+
+A single device location selection can produce an event when the marker moves and a second event when the address is resolved. A click or drag can move the marker without a change event if reverse geocoding finds no address.
+
+### `.getTotalAddress()`
+
+Returns `undefined` until a successful address-string `.set()` or reverse geocode stores an address. The object has an `address` string and a `latLong` string in `'lat/lng'` format. The address-string setter also stores `addressComponents` with the [normalised fields](#extractaddresscomponentscomponents). This is a cached address. Use `.get()` to read the current marker position after setting coordinates or clearing the marker.
+
+### `.getAddressComponents(address)`
+
+Geocodes an address string using Google's browser SDK. After a successful match it resolves to the [normalised address object](#extractaddresscomponentscomponents). The current implementation can resolve to `null` on a thrown error or leave the promise pending when Google reports no match or a geocoding error. If you already have a Google place ID from a suggestion, use [`AddressField.getAddressComponents(id)`](fliplet-ui-address#getaddresscomponents) to resolve the selected place.
+
+### `.extractAddressComponents(components)`
+
+Converts an array of Google address components into an object with six string properties. The method reads each component's `types` and `long_name`. Missing fields are empty strings.
+
+| Returned Property | Google Component Type |
+| --- | --- |
+| `streetNumber` | `street_number` |
+| `streetName` | `route` |
+| `city` | `locality`, falling back to `postal_town` |
+| `state` | `administrative_area_level_1` |
+| `country` | `country` |
+| `postalCode` | `postal_code` |
+
+### `.handleLocationPermissions()`
+
+Requests the device's current position and starts moving the marker when a position is available. Use it only after the map renders. It returns a promise for the permission and position request. Marker placement and reverse geocoding can still be in progress after the promise resolves. Permission errors are shown via a toast when the location request reports them.
+
+### `.checkIfAddressChangedByDragging(isDragged)`
+
+Reads or sets the controller's internal map interaction flag. Omit `isDragged` to read the flag, or pass a boolean to set and return it. The flag can also be set by map clicks and device location. Use `.change()` and `.get()` to track the selected point.
+
+### `.getGeocoder()`
+
+Returns the Google Maps geocoder instance when available, or `undefined`. The geocoder may be available while the map is still loading.
+
+### `.displayToastMessage(message)`
+
+Shows a dismissible Fliplet toast with the supplied message string. It returns `undefined`.
+
+### `Fliplet.UI.MapField.get(targetMap)`
+
+Retrieves the controller associated with the supplied selector, DOM element or jQuery object. Returns `undefined` before a controller is attached. The instance method `.get()` reads marker coordinates.
+
+## Troubleshooting
+
+| Symptom | What to Check |
+| --- | --- |
+| Map remains blank | Confirm the package is loaded and the container is mounted, visible and has a non-zero height. Check that the app can reach Fliplet and load Google Maps. |
+| Marker moves and the address is unchanged | Check that the linked wrapper contains a text input. Google must resolve the selected point to an address before the input updates. |
+| Controller exists and an early `.set()` fails | Wait until the map has rendered before calling it. For an initial view, set `mapCenter`. For an initial address marker, provide both `value.address` and `value.latLong`. |
+| Clearing the marker leaves text in the input | Clear the linked address separately. |
+
+## Related
+
+- [Address field](fliplet-ui-address)
+- [Fliplet.UI](fliplet-ui)
 
 ---
 
@@ -25854,6 +26165,11 @@ The following UI elements are optionally available by adding extra packages to y
 ## Multiple choice
 
   - [Typeahead](fliplet-ui-typeahead) (`fliplet-ui-typeahead`)
+
+## Address and Map
+
+- [Address Field](fliplet-ui-address) (`fliplet-ui-address`)
+- [Map Field](fliplet-ui-map) (`fliplet-ui-address`)
 
 ## Data Display
 
@@ -29137,6 +29453,8 @@ Compose email templates (subject, body, recipients, headers) in a reusable provi
 
 ## Overview
 
+This provider collects message options; the sending flow decides how they are used. See [Email configuration](../v3/email) for sender name, Reply-To, recipient and custom-domain behavior.
+
 The **Email provider** allows users to provide information for email templates such that emails can be sent via Fliplet's `Fliplet.Communicate.sendEmail()` JS API ([reference](../../API/fliplet-communicate.html#send-an-email)).
 
 ## Usage
@@ -29832,15 +30150,65 @@ URL: https://developers.fliplet.com/API/v3/auth.md
 
 # V3 Authentication Patterns
 
-Authentication in V3 apps uses the `Fliplet.Session` API to authenticate users against a Data Source. This page covers email/password login, session checks, logout, forgot-password, and protected route patterns specific to V3 single-page apps.
+Authentication in V3 apps uses the `Fliplet.Session` API to authenticate users against a Data Source. This page covers email sign-in, email/password login, authentication email settings, session checks, logout, forgot-password and protected route patterns for V3 single-page apps.
 
-For SAML2/SSO configuration, use the SAML2 tab in App Settings (not code). For email verification (passwordless), see the [Email Verification docs](../components/email-verification). For the full Session API reference, see [Session JS APIs](../fliplet-session).
+For sender name, Reply-To, recipients and custom-domain precedence across email flows, see [Email configuration](email).
+
+For SAML2/SSO configuration, use the SAML2 tab in App Settings (not code). For passwordless login, use [email sign-in](#email-sign-in-link-and-code). Existing apps built with the Email Verification component can use its [component reference](../components/email-verification). For the full Session API reference, see [Session JS APIs](../fliplet-session).
 
 ## Prerequisites
 
-- A Data Source containing user records with at least `Email` and `Password` columns
+- A Data Source containing user records with an email column
+- A password column only when supporting email/password login
 - Security rules configured on the Data Source (see [Data Source Security](../../Data-source-security))
 - The `fliplet-datasources` dependency added to your app
+
+## Email Sign-In: Link and Code
+
+Email sign-in sends a six-character code and, when available, a sign-in link. It uses the login Data Source selected by `app.settings.signIn.dataSourceId` and its email validation configuration. It does not require a password column. Use the [authentication email settings](#authentication-email-settings) below to configure the shared template and expiry values.
+
+The following calls belong to separate login-screen events. Replace `dataSourceId` with the configured login Data Source ID.
+
+```js
+// Email form submission. A resolved request does not confirm delivery
+// or whether this address has an account.
+await Fliplet.Session.sendSignInEmail({
+  dataSourceId: dataSourceId,
+  email: emailInput.trim()
+});
+```
+
+After this resolves, show a code field, Resend and Change email. A rejected request stays on the email step. Verify the entered code with:
+
+```js
+const result = await Fliplet.Session.authorize({
+  passport: 'dataSource',
+  dataSourceId: dataSourceId,
+  email: emailInput.trim(),
+  code: codeInput.trim()
+});
+// result.entry is the authenticated Data Source entry.
+```
+
+On login-screen load, consume a pending link once, before restoring a session or showing the form:
+
+```js
+const pending = Fliplet.Session.getPendingSignIn();
+
+if (pending) {
+  const result = await Fliplet.Session.authorize({
+    passport: 'dataSource',
+    dataSourceId: pending.dataSourceId,
+    entryId: pending.entryId,
+    token: pending.token
+  });
+  // Continue with result.entry, then navigate to the signed-in route.
+}
+```
+
+`getPendingSignIn()` returns the pending object once and then `null`. The SDK consumes the link value from the page, so do not parse or store its token yourself. Handle failed code submissions with the same message and keep the address/code step available. A failed link returns to the email step with a generic request for a new email. Avoid exposing the server's detailed authentication error.
+
+Always support code entry. Native apps and web apps without an eligible published address receive code-only email. A link opens the published web app and works only in the browser session that requested it. A new email replaces the preceding code and link. A request for an unknown address can resolve successfully and send the no-account email.
 
 ## Email/Password Login
 
@@ -30132,16 +30500,42 @@ routes: [
 ]
 ```
 
+## Authentication Email Settings
+
+First identify the existing login flow: a sign-in screen using `Fliplet.Session.sendSignInEmail()` uses the sign-in endpoints and `app.settings.signIn`. A legacy code screen using `dataSource.sendValidation()` uses the validation endpoints. Both read the login Data Source's `definition.validation.email`, including its single shared email template. Changing that template can also change password-reset emails on that Data Source.
+
+| Setting | Stored at | Behavior |
+|---|---|---|
+| Sign-in email subject and body | `definition.validation.email.template.subject` and `.html` | Rendered server-side for a known account. Missing content uses the flow's default |
+| Email verification code sender name | `definition.validation.email.template.from_name` | Literal display name, subject to the [custom-domain override](email#sender-name-sender-address-and-replies) |
+| Reply address | `definition.validation.email.template.headers['Reply-To']` | Literal Reply-To address. Preserved over custom-domain defaults |
+| Account lookup and delivery columns | `definition.validation.email.matchColumn` and `.toColumn` | Identify the user row and primary recipient. Do not change these for a display-name edit |
+| Code expiry | `definition.validation.email.expire` | Minutes. Defaults to 10 and is capped at 10. A smaller positive value shortens it |
+| Sign-in link expiry | `app.settings.signIn.linkLifetimeMinutes` | Defaults to 10 minutes, clamped to 1–60. Separate from code expiry |
+| No-account email | `app.settings.signIn.noAccountTemplate` | `subject` and `html` only. No sender/header/recipient overrides |
+| Session idle timeout | `definition.sessionIdleTimeoutMinutes` | Minutes of inactivity allowed for the Data Source login session. Does not change code or link expiry |
+| Session maximum duration | `definition.sessionMaxDurationMinutes` | Maximum Data Source login session duration in minutes. Distinct from idle timeout |
+
+The app's `signIn` settings apply when `signIn.dataSourceId` matches the login Data Source. They select the sign-in route, allowed domains, account creation behavior and no-account template. They do not replace `definition.validation.email.template`. Legacy `sendValidation()` does not read `app.settings.signIn`. Configure positive session timeout values on the Data Source definition through an authorized configuration change, preserving the rest of the definition. These values are used when the login session is created.
+
+For known-account sign-in, subject and HTML can use {% raw %}`{{code}}`, `{{link}}`, `{{expire}}`, `{{expireDescription}}`, `{{linkExpireDescription}}`, `{{appName}}`, `{{appIcon}}`, `{{organisationName}}`, `{{email}}`{% endraw %} and the matched row's non-secret fields. Wrap link content in {% raw %}`{{#if link}}...{{/if}}`{% endraw %}: a code-only email is normal when a link cannot be issued. Keep the code and its expiry text even when a link is present. Legacy validation/reset renders the row fields plus code, expiry, app name and organization name, but does not supply a sign-in link. The no-account template receives only app name, app icon, organization name and recipient email.
+
+When updating a Data Source through REST, `definition` is replaced as a whole. Read it first, merge the requested fields, then send the complete definition. Runtime tokens cannot change authentication templates, session limits or hooks on an existing Data Source. See [Data Source configuration updates](../../REST-API/fliplet-datasources#update-a-data-source-attributes) for the update contract.
+
+Read and merge the existing template for a sender-only or Reply-To-only change. Preserve its subject, HTML and recipients. Keep unrelated definition and app settings. The [email configuration guide](email#authentication-templates-have-narrower-behavior) explains automatic recipients and why auth sender/header values do not interpolate variables.
+
 ## Forgot Password
 
-Password reset uses the existing Data Source validation APIs. Code generation, storage, email delivery, and verification all happen server-side. The client orchestrates the UI steps.
+For an app that already uses sign-in links, keep that sign-in flow and shared template when adding password reset. After the user signs in, use `Fliplet.Session.updateUserPassword()` with the configured password column. Do not replace its template with a code-only reset template.
+
+For an existing legacy validation-code flow, password reset uses the Data Source validation APIs. Code generation, storage, email delivery, and verification all happen server-side. The client orchestrates the UI steps.
 
 The flow uses three existing APIs:
 1. `dataSource.sendValidation()` — server generates a code, stores it, sends it via email
 2. `dataSource.validate()` — server verifies the code, marks the user as needing a password reset
 3. `Fliplet.Session.updateUserPassword()` — server updates the password
 
-**Do NOT build custom password reset logic.** These APIs handle code generation, expiry, and verification server-side. The client never sees the reset code.
+**Do NOT build custom password reset logic.** These APIs handle code generation, expiry, and verification server-side. The send response does not return the reset code. The user enters the code received by email.
 
 ### Forgot Password Screen (Vue SFC)
 
@@ -30321,7 +30715,7 @@ export default {
 | Step | Client calls | Server does |
 |---|---|---|
 | Send code | `dataSource.sendValidation({ type: 'email', where: { Email: '...' } })` | On success, generates code, stores on entry, sends email, returns 204. |
-| Verify code | `dataSource.validate({ type: 'email', where: { Email: '...', code: '...' }, requiresPasswordReset: true })` | Validates code, checks expiry (24h default), creates temporary session. |
+| Verify code | `dataSource.validate({ type: 'email', where: { Email: '...', code: '...' }, requiresPasswordReset: true })` | Validates code, checks expiry (10-minute default and cap), creates temporary session. |
 | Reset password | `Fliplet.Session.updateUserPassword({ newPassword, passwordColumn })` | Updates password column on data source entry, logs out user. |
 
 This is the same flow the V2 login widget uses. All security-critical operations (code generation, validation, password storage) happen server-side.
@@ -30354,11 +30748,13 @@ var session = await Fliplet.User.getCachedSession();
 
 ## Related
 
+- [Email configuration](email) — sender name, Reply-To, recipients, templates and custom-domain precedence across sending flows.
 - [V3 Routing](routing) — base path, route manifest, `resolveRoute`, and post-login redirect pattern.
 - [V3 App Bootstrap](app-bootstrap) — the three boot-HTML constraints every V3 app must satisfy.
 - [Session JS APIs](../fliplet-session) — full session API reference
 - [Login Component](../components/login) — V2 login component hooks
-- [Email Verification](../components/email-verification) — passwordless login flow
+- [Email sign-in](#email-sign-in-link-and-code) — V3 passwordless login with a code and optional link
+- [Email Verification component](../components/email-verification) — existing component-based verification flows
 - [Data Source Security](../../Data-source-security) — security rules for user data sources
 - [App Security](../../App-security) — app-level access control rules
 
@@ -30550,6 +30946,105 @@ Fliplet.Barcode.encode('5012345678900', { format: 'ean13' }).then(function (data
 ## Related
 
 - [V3 routing](./routing.md) — base-path and navigation patterns for the screen that hosts your scanner.
+
+---
+
+# Email sender name and template configuration
+URL: https://developers.fliplet.com/API/v3/email.md
+
+# Email sender name and template configuration
+
+Email configuration belongs to the flow that sends the message. A sign-in email, form confirmation, scheduled report and invitation can use different settings even when they come from the same app. There is no single app email template that controls every flow.
+
+## Find the sending flow
+
+| Message | Where to inspect or change it | Scope |
+|---|---|---|
+| Sign-in code or sign-in link for an app user | The login Data Source's `definition.validation.email.template`. See [authentication email settings](auth#authentication-email-settings) | All callers sharing that Data Source template, including legacy validation and reset flows |
+| No-account sign-in email | `app.settings.signIn.noAccountTemplate` | The matching app sign-in configuration. Subject and HTML only |
+| Password-reset code for a Data Source user | The same `definition.validation.email.template` used by validation | Not a separate password-reset template. Preserve any existing sign-in link content |
+| Data Source email hook, often a form confirmation or notification | The email hook's `payload` in the Data Source's `hooks` array | That hook and its configured events and conditions |
+| Email sent by an App Action or custom app code | The options passed to `Fliplet.Communicate.sendEmail()` or each batch message | That call. Find the saved Action or code that constructs it |
+| External integration using Fliplet's mail service | The request body sent to the [Communicate REST API](../../REST-API/fliplet-communicate) | That request |
+| Form email | Inspect whether submission runs a Data Source hook, App Action or Communicate call | Change the actual sender. The form label alone does not identify it |
+| Device email composer or `mailto:` link | [Compose an email](../fliplet-communicate#compose-an-email) options and the user's mail application | The device account sends it. Fliplet server sender defaults do not control it |
+| External email provider | The provider integration and its own sender/template configuration | Fliplet mailer settings do not change emails sent directly by another service |
+| Fliplet account verification, Studio password reset, platform notifications and collaborator invitations | Platform-owned templates and the relevant platform flow | An app authentication template does not customize these messages |
+
+Inspect the saved configuration and sending code to identify which flow owns an existing email. Merge individual field changes into the current object to preserve recipients, template content, hooks, validation rules and unrelated settings.
+
+## Sender name, sender address and replies
+
+These are independent message fields:
+
+| Field | Purpose |
+|---|---|
+| `from_name` | Display name beside the sender address |
+| `from_email` | Actual From address. Custom addresses require an eligible, verified/claimed domain and caller identity |
+| `headers['Reply-To']` | Address replies should go to. Does not change the From address |
+| `to` | Array of recipients, each with `email` and a `type` of `to`, `cc` or `bcc`. `name` is optional |
+| `subject`, `html` | Subject and HTML body |
+
+The shared mailer starts with `Fliplet <system@fliplet.com>` and `Reply-To: no-reply@fliplet.com`. The final sender can change through the organization or app custom-domain settings:
+
+- When a message uses the default or another trusted Fliplet sender, a selected verified custom domain replaces the From address with its default email **and replaces `from_name` with the organization name**, even when the message explicitly supplied `from_name`.
+- If the plan supports organization email domains, Fliplet checks the first configured domain. A pending domain blocks the override, even if a later domain or the app domain is verified. Both domain and DNS verification must succeed.
+- If there is no organization domain to check, Fliplet can use the app domain when the sending flow supplies an app ID. Communicate can supply this ID. Sign-in, validation and password-reset emails do not use the app domain.
+- Explicit message headers are applied after system and custom-domain defaults. An explicit `headers['Reply-To']` therefore wins. Otherwise the selected custom domain uses `no-reply@<domain>`.
+- A custom `from_email` is validated separately. It is not a way to bypass domain verification. The current sign-in, legacy validation and Data Source hook send paths do not pass the user identity required for arbitrary custom From addresses. Use their supported template fields and configured domain defaults instead.
+
+Therefore, changing only `from_name` can change the display name when no custom-domain override applies, but cannot guarantee a different visible name for an organization with a verified custom-domain default. Check the relevant domain configuration and final sender together. Changing the organization name affects more than one email flow and is not an appropriate substitute for a requested per-message edit.
+
+See the [custom email domain setup guide](https://help.fliplet.com/custom-email-domain/) for domain configuration. Allowed **sign-in email domains** decide who may log in. They do not verify a sending domain or configure a From address.
+
+## Configure a notification or confirmation
+
+For a Communicate call, place the fields in its options. For a Data Source email hook, place the same fields in the existing hook's `payload`:
+
+```json
+{
+  "from_name": "Event team",
+  "headers": {
+    "Reply-To": "events@example.org"
+  },
+  "to": [
+    { "email": "attendee@example.org", "type": "to" },
+    { "email": "organizer@example.org", "type": "cc" }
+  ],
+  "subject": "Registration received",
+  "html": "<p>Thank you for registering.</p>"
+}
+```
+
+Merge these message fields into the existing payload and keep the hook's `runOn` and `conditions`. A Data Source hook renders string values in its payload against entry data. A Communicate call can render its options using the data argument. See [Communicate](../fliplet-communicate). An [App Action](../core/app-actions-v3#example-send-an-email) using this API needs the `fliplet-communicate` dependency. Avoid adding a second send path when a hook or Action already sends the message.
+
+## Authentication templates have narrower behavior
+
+For a known account's sign-in email or validation/reset code, set sender name and Reply-To on `definition.validation.email.template`. The mailer rules above still apply. A recipient is added automatically from the configured `toColumn` (sign-in falls back to the requested address when that column is empty). Keep authentication codes and links limited to the account owner. Existing template `to` entries are also retained by the server, so check for unintended extra recipients when reviewing an authentication template.
+
+Only the authentication template's `subject` and `html` are rendered with authentication variables. A value such as {% raw %}`{{appName}}`{% endraw %} in `from_name`, Reply-To or a configured recipient address is not interpolated by this path. Use literal values for those fields. This differs from Data Source hooks, which render strings throughout their payload.
+
+The no-account template only reads `subject` and `html` and sends to the requested address. Adding `from_name`, `headers` or `to` to `signIn.noAccountTemplate` does not configure those fields. It receives no code or link variables. See [authentication email settings](auth#authentication-email-settings) for the supported variables, code/link expiry and the distinction from session idle timeout.
+
+## Platform and invitation boundaries
+
+Fliplet account verification, Studio account password reset, billing notifications and collaborator invitations use platform-owned templates. Changing a generated app's sign-in template, a Data Source hook or an App Action does not update those templates. They may still use shared mailer defaults when their calling flow supplies organization context.
+
+For example, an app collaborator invitation sets Reply-To to the inviter and chooses an invitation template based on the invitation type. Sharing a live app can supply supported invitation content, but is not an app-wide sender override. Changes to these messages belong to the relevant platform flow.
+
+## Verify the requested change
+
+Read back the saved configuration and check the final field values, recipients and any shared-template consumers. Preview/render subject and HTML with representative variables, including the code-only sign-in state where `link` is empty. Check sender precedence separately from template rendering.
+
+For a delivery test, use the intended environment and an authorized test recipient. Inspect the received From name/address, Reply-To, To/CC, subject, links and body. Verify BCC delivery in the controlled BCC mailbox or provider envelope because BCC addresses are hidden from recipient headers. A successful API response, queue entry or saved template is not inbox-delivery evidence. Sign-in requests deliberately return the same response for known and unknown addresses, before email delivery completes. Non-production email subjects are prefixed with the environment name.
+
+## Related
+
+- [Authentication patterns and email settings](auth)
+- [Communicate JS API](../fliplet-communicate)
+- [Communicate REST API](../../REST-API/fliplet-communicate)
+- [Data Source hooks](../../Data-Source-Hooks#send-an-email)
+- [Email provider UI](../providers/email)
 
 ---
 
@@ -32629,7 +33124,7 @@ To publish a component on Fliplet, please refer to the [publishing](Publishing) 
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}
 
 ---
@@ -35059,7 +35554,7 @@ This is roughly the output you should see in your terminal:
 <div class="termynal1" data-termynal data-ty-typeDelay="40" data-ty-lineDelay="700">
   <span data-ty="input" data-ty-prompt="$ ~/User">npm install fliplet-agent -g</span>
   <span data-ty="progress" data-ty-progressChar="·"></span>
-  <span data-ty>+ fliplet-agent@2.0.0</span>
+  <span data-ty>+ <!--email_off-->fliplet-agent@2.0.0<!--/email_off--></span>
 </div>
 
 That's it! You can now jump to the [Get Started](#get-started) part of this documentation to create your first script.
@@ -36261,6 +36756,8 @@ Fliplet.User.getSubscriptionId().then(function (id) {
 
 ### Send an email
 
+Configure sender name with `payload.from_name` and the reply address with `payload.headers['Reply-To']`. Recipient entries in `payload.to` use `type: "to"`, `"cc"` or `"bcc"`. The hook renders string values throughout its payload against entry data. See [Email configuration](API/v3/email) for custom-domain precedence and differences from authentication templates. Preserve the hook's events and conditions when editing a message field.
+
 In addition to hook properties, configuring a hook to send emails support the following parameter:
 
 - `payload`: object with `to`, `html` and `subject` for the email; this supports **Handlebars** syntax for variable replacement in the values as shown in the first example below.
@@ -37339,7 +37836,7 @@ e.g. `packages=lodash,fliplet-datasources,fliplet-media`
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}
 
 ---
@@ -38231,7 +38728,7 @@ Please note that these versions have limited support for newer Fliplet features.
 
 ---
 
-[Back to home](README)
+[Back to home](/)
 {: .buttons}
 
 ---
@@ -38429,7 +38926,7 @@ Please ensure you avoid putting it on screens that can go back to screens you do
 
 ---
 
-[Back to home](README)
+[Back to home](/)
 {: .buttons}
 
 ---
@@ -38466,7 +38963,7 @@ If you're using Fliplet Automated App Build system with an Apple Enterprise acco
 
 ---
 
-[Back to home](README)
+[Back to home](/)
 {: .buttons}
 
 ---
@@ -38547,7 +39044,7 @@ fliplet publish
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}
 
 ---
@@ -39353,6 +39850,8 @@ Use our APIs to send an email to one or more recipients. Note that this feature 
 
 #### `POST /v1/communicate/email`
 
+For sender name, From address, Reply-To, recipients and verified-domain precedence, see [Email configuration](../API/v3/email). Pass the intended `appId` as a query parameter when sending in an app context. The API uses an explicitly supplied app ID for app custom-domain lookup. The same rules apply to batch messages.
+
 Required parameters:
   - **to** (array of recipients for "to", "cc" or "bcc")
 
@@ -39798,6 +40297,12 @@ Response  (Status code: 201 Created):
 ### Update a data source attributes
 
 ### `PUT v1/data-sources/<dataSourceId>`
+
+When supplying `definition`, send the complete current definition with your changes merged into it. This endpoint replaces the definition rather than applying a nested patch. Read it first and preserve validation, hidden columns, session limits and unrelated settings. Supplying `hooks` replaces the hooks array, so preserve every unrelated hook and its events and conditions.
+
+For an authentication email edit, change only the required fields under `definition.validation.email.template`. Session idle timeout and maximum duration live at `definition.sessionIdleTimeoutMinutes` and `definition.sessionMaxDurationMinutes`. See [authentication email settings](../API/v3/auth#authentication-email-settings) and [Email configuration](../API/v3/email).
+
+Runtime tokens, including app, integration and App Action task tokens, cannot change an existing Data Source's hooks or locked definition settings: `validation`, `reviewerAccounts`, `login`, `exclude`, `include`, `masterDataSourceId`, `parentDataSourceIds`, `sessionMaxDurationMinutes` and `sessionIdleTimeoutMinutes`. Unchanged locked values are accepted, and omitted locked values are retained for token updates. They also cannot rename the Data Source, change its columns or app capabilities, or change offline bundling. Only integration tokens can update access rules, and script rules remain prohibited for all tokens. Use an authorized Studio user with permission to manage the Data Source for authentication or hook configuration changes. Do not put that user's credentials in app code.
 
 e.g. `v1/data-sources/123`
 
@@ -41918,7 +42423,7 @@ Table cell padding: `$cellPadding`
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}
 
 ---
@@ -42419,7 +42924,7 @@ For example:
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}
 
 ---
@@ -42769,7 +43274,7 @@ $('.help').on('click', function () {
 
 ---
 
-[Back](README)
+[Back](/)
 {: .buttons}
 
 ---
@@ -42951,7 +43456,7 @@ These IPs are static and will not change without prior notice. If you need to wh
 
 ### Additional domains and IPs for emails sent by Fliplet Studio and Apps
 
-If you need to whitelist inbound emails to your infrastructure received from system@fliplet.com, please consider whitelisting the following domains:
+If you need to whitelist inbound emails to your infrastructure received from <!--email_off-->system@fliplet.com<!--/email_off-->, please consider whitelisting the following domains:
 
 - Canadian customers: `ca.email.fliplet.com` and `ca-alt1.email.fliplet.com`
 - European customers: `eu.email.fliplet.com` and `eu-alt1.email.fliplet.com`
@@ -43041,7 +43546,7 @@ Every Fliplet JS API available to V3 apps, grouped by capability category. Each 
 ## Commerce
 
 - [`Fliplet.App.Submissions`](https://developers.fliplet.com/API/fliplet-app-submissions.html) — Read App Store and Google Play submission metadata for the current Fliplet app — version, status, build numbers — via the fliplet-app-submissions package.
-- [`Fliplet.Payments`](https://developers.fliplet.com/API/fliplet-payments.html) — Accept Stripe payments and checkout in Fliplet apps via Fliplet.Payments, with a products data source and webhook-driven order tracking.
+- [`Fliplet.Payments`](https://developers.fliplet.com/API/fliplet-payments.html) — Take Stripe payments in Fliplet projects: prices your project works out, catalogs and subscriptions, through Stripe Checkout, recorded by webhook.
 
 ## Integration
 
@@ -43200,7 +43705,7 @@ These are the user-facing JS surfaces V3 apps can call. Some already have docs; 
 | 48 | `fliplet-auth` | **Skipped for now** — documentation may follow alongside AI skills work; not in current scope |
 | 49 | `Fliplet.Communicate.AES` | Internal AES helper — sub-namespace of fliplet-communicate |
 | 50 | `Fliplet.Media.PrivateFiles` | Internal — private media file storage |
-| 51 | `Fliplet.UI.MapField` | V1 widget |
+| 51 | `Fliplet.UI.MapField` | Legacy widget with a [JavaScript API reference](../API/fliplet-ui-map). Excluded from the V3 library catalogue. |
 | 53 | `fliplet-auth-loader` | Studio-only auth UI renderer |
 | 54 | `window.Overlay` | V1 widget (fliplet-pages) |
 | 55 | `Fliplet.UI.Toast` | V1 widget — V3 design system has its own toast |

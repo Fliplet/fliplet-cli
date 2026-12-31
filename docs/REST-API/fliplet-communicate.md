@@ -28,6 +28,8 @@ Use our APIs to send an email to one or more recipients. Note that this feature 
 
 #### `POST /v1/communicate/email`
 
+For sender name, From address, Reply-To, recipients and verified-domain precedence, see [Email configuration](../API/v3/email). Pass the intended `appId` as a query parameter when sending in an app context. The API uses an explicitly supplied app ID for app custom-domain lookup. The same rules apply to batch messages.
+
 Required parameters:
   - **to** (array of recipients for "to", "cc" or "bcc")
 

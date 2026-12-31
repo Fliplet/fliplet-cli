@@ -12,6 +12,8 @@ capabilities: [session, auth session, login state, current user session, offline
 
 Read, write, and clear the current user session — including cached offline sessions — for authentication state in Fliplet apps.
 
+For email login, see [V3 email sign-in](v3/auth#email-sign-in-link-and-code): request an email with `sendSignInEmail()`, consume a link once with `getPendingSignIn()`, and verify its code or link using `authorize()`. [Authentication email settings](v3/auth#authentication-email-settings) cover templates and session idle timeout.
+
 ## Get and set values
 
 ### Get the current session

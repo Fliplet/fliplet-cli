@@ -51,7 +51,7 @@ Every Fliplet JS API available to V3 apps, grouped by capability category. Each 
 ## Commerce
 
 - [`Fliplet.App.Submissions`](https://developers.fliplet.com/API/fliplet-app-submissions.html) — Read App Store and Google Play submission metadata for the current Fliplet app — version, status, build numbers — via the fliplet-app-submissions package.
-- [`Fliplet.Payments`](https://developers.fliplet.com/API/fliplet-payments.html) — Accept Stripe payments and checkout in Fliplet apps via Fliplet.Payments, with a products data source and webhook-driven order tracking.
+- [`Fliplet.Payments`](https://developers.fliplet.com/API/fliplet-payments.html) — Take Stripe payments in Fliplet projects: prices your project works out, catalogs and subscriptions, through Stripe Checkout, recorded by webhook.
 
 ## Integration
 
