@@ -93,7 +93,9 @@ const contents = await Fliplet.Media.Files.getContents(uploaded.id, {
 });
 ```
 
-If an email client, link preview or external site needs to retrieve an intentionally public asset, use the [public media endpoint](/REST-API/fliplet-media#read-a-public-file-without-credentials). Test the final URL without credentials before using it. A screen that appears before sign-in can still use the runtime's media credentials.
+If an email client, link preview or external site needs to retrieve an intentionally public asset, use the [public media endpoint](/REST-API/fliplet-media#read-a-public-file-without-credentials). Use the `/contents/public` URL unchanged. Both `Fliplet.Media.authenticate()` and the Handlebars `auth` helper can add media credentials. Test the exact public URL without credentials before using it.
+
+A screen that appears before sign-in can still use the runtime's media credentials.
 
 ## Full example: capture → upload → display
 

@@ -221,6 +221,8 @@ https://us.api.fliplet.com/v1/media/files/123/contents/public
 
 Use the file's numeric ID and regional API host. A read rule limited to specific apps can match only on the appropriate enabled custom domain, where the API can identify the app. Use the exact lowercase path without a filename or trailing slash. Send no credentials.
 
+Use the `/contents/public` URL unchanged. `Fliplet.Media.authenticate()` and the Handlebars `auth` helper can rewrite it and add the app session's media credentials. Leave both helpers out when passing this URL to an external consumer.
+
 The API evaluates the file's [effective read rules](/File-security#security-rules) as a signed-out visitor on every request. A cookie or token cannot grant access through this endpoint.
 
 - `200 OK` streams the original file when anonymous read is allowed and the file is eligible.

@@ -39,7 +39,7 @@ Key behaviors:
   3. The owning app's root media rules, or the owning organization's root media rules for media without an owning app
   4. Access is denied if none of these sources supplies rules.
 
-  A resource with its own rules **completely replaces** inherited rules (no merging). The system uses only the first set of rules it finds in this chain.
+  The first non-empty stored ruleset controls access. Only enabled rules in that set are evaluated. If all its rules are disabled, access is denied and the API does not fall back to another ruleset.
 - **Action-based** — rules specify which operations they permit: `read`, `create`, `update`, `delete`
 
 ## Access rule structure

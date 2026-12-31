@@ -352,6 +352,8 @@ Sample response:
 
 Use `Fliplet.Media.authenticate()` inside a running app to supply media credentials when needed. It accepts a file URL or a string containing media URLs. For an intentionally public file that must load outside the app without credentials, use the [public media endpoint](/REST-API/fliplet-media#read-a-public-file-without-credentials).
 
+Use `/contents/public` URLs unchanged. Leave them out of strings passed to `Fliplet.Media.authenticate()` or the Handlebars `auth` helper because both can add media credentials.
+
 ```js
 // Authenticate a URL by passing the mediaFile URL
 var authenticatedUrl = Fliplet.Media.authenticate(mediaFile.url);
