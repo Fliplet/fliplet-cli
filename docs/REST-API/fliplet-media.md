@@ -209,6 +209,30 @@ This endpoint accepts a `size` query parameter (which defaults to `large` when i
 
 Note that this endpoint is meant to be called directly from the client since the file is streamed back to the requester.
 
+## Read a public file without credentials
+
+### `GET /v1/media/files/{fileId}/contents/public`
+
+Use this URL for an asset intended for anyone with the link when the consumer cannot send Fliplet credentials, such as an image in an email or a PDF linked from a public website.
+
+```text
+https://us.api.fliplet.com/v1/media/files/123/contents/public
+```
+
+Use the file's numeric ID and regional API host. A read rule limited to specific apps can match only on the appropriate enabled custom domain, where the API can identify the app. Use the exact lowercase path without a filename or trailing slash. Send no credentials.
+
+Use the `/contents/public` URL unchanged. `Fliplet.Media.authenticate()` and the Handlebars `auth` helper can rewrite it and add the app session's media credentials. Leave both helpers out when passing this URL to an external consumer.
+
+The API evaluates the file's [effective read rules](/File-security#security-rules) as a signed-out visitor on every request. A cookie or token cannot grant access through this endpoint.
+
+- `200 OK` streams the original file when anonymous read is allowed and the file is eligible.
+- `304 Not Modified` confirms that a cached file is unchanged and still eligible for anonymous read. Caches must revalidate before reusing a response.
+- `404 File not found` means access was denied or the file is missing or ineligible.
+
+Supported types include raster images such as PNG and JPEG, PDF, fonts, and common audio and video formats. SVG, HTML, CSS, JavaScript, JSON and credential files are excluded. For resizing, format conversion or quality settings, use the ordinary contents endpoint with appropriate credentials.
+
+Test the exact URL that the consumer receives with a fresh GET without cookies, tokens or signatures. Check that it returns the expected file and content type. If the request fails, check the effective rules, hostname and file type.
+
 ---
 
 ## View a PDF file in the browser (without download)

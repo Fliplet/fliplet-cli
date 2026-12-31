@@ -350,7 +350,9 @@ Sample response:
 
 ### Authenticate encrypted files
 
-Media files might require an auth token to be accessed if your organization has encryption enabled. We have a little helper available to do the heavy lifting for you, just pass any media file url or even a string with many URLs in it and they'll get patched automatically:
+Use `Fliplet.Media.authenticate()` inside a running app to supply media credentials when needed. It accepts a file URL or a string containing media URLs. For an intentionally public file that must load outside the app without credentials, use the [public media endpoint](/REST-API/fliplet-media#read-a-public-file-without-credentials).
+
+Use `/contents/public` URLs unchanged. Leave them out of strings passed to `Fliplet.Media.authenticate()` or the Handlebars `auth` helper because both can add media credentials.
 
 ```js
 // Authenticate a URL by passing the mediaFile URL

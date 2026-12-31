@@ -27,7 +27,7 @@ Secure files and folders in your Fliplet apps with access rules and custom JavaS
 
 ## Security rules
 
-Access to files and folders is secured via the **File Security** section in Fliplet Studio. Rules control who can read, create (upload), update, and delete files — enforced server-side for all app token requests. Rules can be configured through the Studio UI wizard without writing any code.
+Use **File Security** in Fliplet Studio to control who can read, create (upload), update, and delete files. The API applies these rules to app token requests and checks read access for public file downloads.
 
 Key behaviors:
 
@@ -35,11 +35,11 @@ Key behaviors:
 - **First-match wins** — rules are evaluated top to bottom; the first rule that grants access is used and evaluation stops. If no rules match, access is denied
 - **Inheritance chain** — rules are resolved by walking up the resource hierarchy until rules are found:
   1. The file or folder's own rules
-  2. Parent folder → grandparent folder → … (up the folder tree)
-  3. The app's root media access rules (final fallback)
-  4. No rules found anywhere → access denied
+  2. The nearest ancestor folder with rules, skipping deleted folders
+  3. The owning app's root media rules, or the owning organization's root media rules for media without an owning app
+  4. Access is denied if none of these sources supplies rules.
 
-  A resource with its own rules **completely replaces** inherited rules (no merging). The system uses only the first set of rules it finds in this chain.
+  The first non-empty stored ruleset controls access. Only enabled rules in that set are evaluated. If all its rules are disabled, access is denied and the API does not fall back to another ruleset.
 - **Action-based** — rules specify which operations they permit: `read`, `create`, `update`, `delete`
 
 ## Access rule structure
@@ -279,26 +279,29 @@ Content-Type: multipart/form-data
 }
 ```
 
-**Anonymous reading from `/public/`** — No login required. The rule uses `"allow": "all"`:
+**Reading files in `/public/`**. The folder's `"allow": "all"` read rule includes signed-out visitors.
+
+Inside the app, the SDK uses the app's credentials to list the folder, even before a visitor signs in.
 
 ```js
-// JS API — list files in the public folder
 Fliplet.Media.Folders.get({ folderId: 1 }).then(function (response) {
   // response.files contains welcome.pdf
 });
 ```
 
+Outside the app, a consumer can download the public PDF without credentials.
+
 ```plaintext
-// REST API — read file contents directly
-GET /v1/media/files/9/contents/welcome.pdf
-// No auth token needed — the rule grants public read access
+GET /v1/media/files/9/contents/public
 
 // Response: file stream (200 OK)
 ```
 
+See [Read a public file without credentials](/REST-API/fliplet-media#read-a-public-file-without-credentials) for supported files and hostname requirements.
+
 #### API calls that fail
 
-When a request is denied, the API responds with HTTP status **401** and a JSON error body (note: [Data Source denials](/Data-source-security#queries-that-fail) return HTTP 400 instead):
+When file security is enforced, a direct file request or upload with valid credentials that a rule denies returns **403 Forbidden** with a `file.access` error. An authenticated media endpoint returns **401 Unauthorized** when it cannot authenticate the request.
 
 ```json
 {
@@ -309,23 +312,27 @@ When a request is denied, the API responds with HTTP status **401** and a JSON e
 
 In the JS API, the promise is rejected with this error.
 
-**Carol trying to read `/engineering/` files** — Carol is logged in (Role: User, Department: Marketing). The admin rule does not match (wrong role), and the department rule does not match (Marketing ≠ Engineering):
+[Data source denials](/Data-source-security#queries-that-fail) return HTTP 400.
+
+**Carol trying to download `/engineering/architecture.pdf`**. Carol is logged in as a Marketing user. She matches neither the admin nor the Engineering rule.
 
 ```js
-// JS API — Carol tries to read a file from engineering
-Fliplet.Media.Folders.get({ folderId: 2 }).catch(function (error) {
+// JS API — Carol requests the contents of architecture.pdf
+Fliplet.Media.Files.getContents(10).catch(function (error) {
   // error: "You do not have permission to access this file"
 });
 ```
 
 ```plaintext
 // REST API equivalent
-GET /v1/media?folderId=2
-Auth-token: <Carol's app token>
+GET /v1/media/files/10/contents
+Auth-token: <Carol's signed-in app session token>
 
-// Response (401 Unauthorized):
+// Response (403 Forbidden):
 { "error": "file.access", "message": "You do not have permission to access this file" }
 ```
+
+When Carol lists the folder with `Fliplet.Media.Folders.get({ folderId: 2 })` or `GET /v1/media?folderId=2`, the request returns **200 OK** and omits files she cannot read.
 
 **Bob trying to upload to `/engineering/`** — Bob is logged in (Role: User, Department: Engineering). He can read files, but the only rule granting `create` access requires Role: Admin:
 
@@ -342,22 +349,19 @@ Fliplet.Media.Files.upload({
 ```plaintext
 // REST API equivalent
 POST /v1/media/files?folderId=2
-Auth-token: <Bob's app token>
+Auth-token: <Bob's signed-in app session token>
 Content-Type: multipart/form-data
 
-// Response (401 Unauthorized):
+// Response (403 Forbidden):
 { "error": "file.access", "message": "You do not have permission to create files here" }
 ```
 
-**Anonymous trying to read `/engineering/` files** — No login. Neither rule matches: the admin rule requires a user session, and the department rule requires a logged-in user with a matching department:
+**Anonymous trying to download `/engineering/architecture.pdf`**. Both rules require a signed-in user, so the public contents endpoint returns **404**.
 
 ```plaintext
-// REST API
-GET /v1/media/files/10/contents/architecture.pdf
-// No auth token
+GET /v1/media/files/10/contents/public
 
-// Response (401 Unauthorized):
-{ "error": "file.access", "message": "You do not have permission to access this file" }
+// Response (404 File not found)
 ```
 
 ## Private media files and app bundles
